@@ -18,6 +18,7 @@ package io.github.dimzon.tvqagpl;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.media.AudioManager;
 import android.os.SystemClock;
 import android.view.KeyEvent;
@@ -50,6 +51,12 @@ import java.util.concurrent.Executors;
  *   GET /api/ime-info                       — состояние IME-моста
  *   GET /api/ime/set?current=1|0            — сделать мост текущим методом ввода / вернуть прежний (su)
  *   GET /screenshot                         — PNG экрана (su screencap)
+ *   GET /mouse?state=1|0|toggle&x=&y=&dx=&dy&click=1|long&swipe=up|down|left|right
+ *                                            — режим курсора (мышь): открыть/закрыть,
+ *                                            позиция, клик, свайп от курсора
+ *   GET /touch?x=&y=[&long=1]                — тап по координатам (без режима мыши)
+ *   GET /api/mouse-info                      — состояние курсора и настройки режима
+ *   GET /api/mouse-settings?параметр=значение — настройки режима (ключи — как в mouse-info)
  * Ответы text/plain или application/json; ошибки — {"error":"..."}.
  * Аутентификации нет: включать только в доверенной сети (как legacy у tvQA).
  */
@@ -211,6 +218,14 @@ public final class HttpApiServer {
                 return imeSet(q);
             case "/screenshot":
                 return screenshot();
+            case "/mouse":
+                return mouse(q);
+            case "/touch":
+                return touch(q);
+            case "/api/mouse-info":
+                return mouseInfo();
+            case "/api/mouse-settings":
+                return mouseSettings(q);
             default:
                 return new Response(404, "application/json", "{\"error\":\"not_found\"}");
         }
@@ -590,6 +605,112 @@ public final class HttpApiServer {
         return (on ? ImeBridgeService.select(context) : ImeBridgeService.release(context))
                 ? new Response(200, "text/plain", "ok")
                 : err(500, "ime_switch_failed");
+    }
+
+    /**
+     * /mouse — режим курсора: state=1|0|toggle (без параметра — переключить);
+     * x,y — абсолютная позиция, dx,dy — сдвиг в px (курсор включается сам);
+     * click=1 — тап, click=long — долгий клик; swipe=up|down|left|right — свайп от курсора.
+     */
+    private Response mouse(Map<String, String> q) {
+        if (RemapService.peek() == null) return err(503, "service_not_running");
+        String state = q.get("state");
+        if (state != null) {
+            if ("toggle".equals(state)) RemapService.mouseSet(null, false);
+            else if ("0".equals(state) || "1".equals(state)) RemapService.mouseSet("1".equals(state), false);
+            else return err(400, "bad_state");
+        }
+        String swipe = q.get("swipe");
+        if (swipe != null) {
+            int fx = "left".equals(swipe) ? -1 : "right".equals(swipe) ? 1 : 0;
+            int fy = "up".equals(swipe) ? -1 : "down".equals(swipe) ? 1 : 0;
+            if (fx == 0 && fy == 0) return err(400, "bad_swipe");
+            RemapService.mouseSwipe(fx, fy);
+        }
+        String click = q.get("click");
+        Float x = fnum(q, "x"), y = fnum(q, "y"), dx = fnum(q, "dx"), dy = fnum(q, "dy");
+        if (click != null) {
+            if (!"1".equals(click) && !"long".equals(click)) return err(400, "bad_click");
+            RemapService.mouseClick("long".equals(click), x, y);
+        } else if (x != null || y != null || dx != null || dy != null) {
+            RemapService.mouseMove(x, y, dx, dy);
+        }
+        return mouseInfo();
+    }
+
+    /** /touch?x=&y=[&long=1] — тап (long — долгий клик) по координатам, без режима мыши. */
+    private Response touch(Map<String, String> q) {
+        Float x = fnum(q, "x"), y = fnum(q, "y");
+        if (x == null || y == null || x < 0 || y < 0) return err(400, "bad_coordinates");
+        if (RemapService.peek() == null) return err(503, "service_not_running");
+        RemapService.touch(x, y, "1".equals(q.get("long")));
+        return new Response(200, "text/plain", "ok");
+    }
+
+    private Response mouseInfo() {
+        RemapService svc = RemapService.peek();
+        return new Response(200, "application/json",
+                (svc != null ? svc.mouseInfo() : MouseMode.settingsJson(context)).toString());
+    }
+
+    /** /api/mouse-settings — чтение и запись настроек режима мыши (ключи — как в /api/mouse-info). */
+    private Response mouseSettings(Map<String, String> q) {
+        SharedPreferences p = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        String input = q.get("input");
+        if (input != null) {
+            if (!"auto".equals(input) && !"gestures".equals(input) && !"shell".equals(input)) {
+                return err(400, "bad_input");
+            }
+            p.edit().putString(MouseMode.PREF_INPUT, input).apply();
+        }
+        try {
+            if (q.containsKey("arrow")) p.edit().putBoolean(MouseMode.PREF_ARROW, on(q, "arrow")).apply();
+            if (q.containsKey("accel")) p.edit().putBoolean(MouseMode.PREF_ACCEL, on(q, "accel")).apply();
+            if (q.containsKey("invert")) p.edit().putBoolean(MouseMode.PREF_INVERT, on(q, "invert")).apply();
+            if (q.containsKey("swipe_double")) {
+                p.edit().putBoolean(MouseMode.PREF_SWIPE_DOUBLE, on(q, "swipe_double")).apply();
+            }
+            if (q.containsKey("edge_swipe")) p.edit().putBoolean(MouseMode.PREF_EDGE, on(q, "edge_swipe")).apply();
+            if (q.containsKey("close_launch")) {
+                p.edit().putBoolean(MouseMode.PREF_CLOSE_LAUNCH, on(q, "close_launch")).apply();
+            }
+            if (q.containsKey("after_power")) {
+                p.edit().putBoolean(MouseMode.PREF_AFTER_POWER, on(q, "after_power")).apply();
+            }
+            if (q.containsKey("speed")) p.edit().putInt(MouseMode.PREF_SPEED, range(q, "speed", 1, 10)).apply();
+            if (q.containsKey("step")) p.edit().putInt(MouseMode.PREF_STEP, range(q, "step", 5, 80)).apply();
+            if (q.containsKey("edge_threshold")) {
+                p.edit().putInt(MouseMode.PREF_EDGE_THRESHOLD, range(q, "edge_threshold", 1, 20)).apply();
+            }
+            if (q.containsKey("swipe_ms")) {
+                p.edit().putInt(MouseMode.PREF_SWIPE_MS, range(q, "swipe_ms", 50, 200)).apply();
+            }
+        } catch (NumberFormatException e) {
+            return err(400, "bad_number");
+        }
+        return mouseInfo();
+    }
+
+    private static boolean on(Map<String, String> q, String k) {
+        return "1".equals(q.get(k)) || "true".equals(q.get(k));
+    }
+
+    /** Число из диапазона; иначе NumberFormatException. */
+    private static int range(Map<String, String> q, String k, int min, int max) {
+        int v = Integer.parseInt(q.get(k).trim());
+        if (v < min || v > max) throw new NumberFormatException(k);
+        return v;
+    }
+
+    /** Число с плавающей точкой; отсутствующее или битое — null. */
+    private static Float fnum(Map<String, String> q, String k) {
+        String v = q.get(k);
+        if (v == null || v.isEmpty()) return null;
+        try {
+            return Float.parseFloat(v);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private static Response err(int status, String code) {

@@ -76,9 +76,13 @@ public final class RemapService extends AccessibilityService {
     private Runnable clockTicker;
 
     /** Машина нажатий: по коду кнопки — текущее состояние и таймеры. */
-    private final Handler handler = new Handler(Looper.getMainLooper());
+    final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<Integer, PressState> presses = new HashMap<>();
 
+    /** Режим мыши (оверлей-курсор); null — до подключения службы. */
+    private MouseMode mouse;
+    /** Кнопка, для которой машина нажатий исполняет назначение (−1 — вне машины). */
+    int firingKey = -1;
 
     /** Состояние машины нажатий одной кнопки. */
     private static final class PressState {
@@ -94,6 +98,7 @@ public final class RemapService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         instance = this;
+        mouse = new MouseMode(this);
         Log.d("tvQaGPL", "connected");
         startGeteventIfNeeded();
         // HTTP API поднимаем, если пользователь включал его кнопкой.
@@ -109,6 +114,7 @@ public final class RemapService extends AccessibilityService {
     @Override
     public void onDestroy() {
         stopGetevent();
+        if (mouse != null) mouse.close();
         hidePanel();
         hideClock();
         handler.removeCallbacksAndMessages(null);
@@ -173,6 +179,101 @@ public final class RemapService extends AccessibilityService {
     /** Текущий экземпляр службы для исполнения действий (null — не запущена). */
     public static AccessibilityService peekInstance() {
         return instance;
+    }
+
+    /** Живой RemapService или null. */
+    public static RemapService peek() {
+        return instance;
+    }
+
+    // ------------------------------------------------------------------ режим мыши
+
+    /** Выполнить на главном потоке и дождаться (поток HTTP ждёт результата). */
+    @SuppressWarnings("unchecked")
+    private static <T> T callMain(java.util.concurrent.Callable<T> op, T fallback) {
+        RemapService s = instance;
+        if (s == null) return fallback;
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            try {
+                return op.call();
+            } catch (Exception e) {
+                return fallback;
+            }
+        }
+        final Object[] out = new Object[1];
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+        s.handler.post(() -> {
+            try {
+                out[0] = op.call();
+            } catch (Exception ignored) {
+                // Ошибка на главном потоке — вызывающий получает fallback.
+            } finally {
+                done.countDown();
+            }
+        });
+        try {
+            done.await(1000, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return out[0] != null ? (T) out[0] : fallback;
+    }
+
+    /** Открыть (true), закрыть (false) или переключить (null) курсор. */
+    public static void mouseSet(Boolean on, boolean pick) {
+        callMain(() -> {
+            RemapService s = instance;
+            if (on == null) s.mouse.toggle(pick);
+            else if (on) s.mouse.open(pick);
+            else s.mouse.close();
+            return true;
+        }, false);
+    }
+
+    /** Движение курсора: абсолютные координаты (x, y) или сдвиг (dx, dy) в px. */
+    public static void mouseMove(Float x, Float y, Float dx, Float dy) {
+        callMain(() -> {
+            RemapService s = instance;
+            if (!s.mouse.isOn()) s.mouse.open(false);
+            if (x != null || y != null) {
+                s.mouse.moveTo(x != null ? x : s.mouse.x(), y != null ? y : s.mouse.y());
+            }
+            if (dx != null || dy != null) s.mouse.moveBy(dx != null ? dx : 0, dy != null ? dy : 0);
+            return true;
+        }, false);
+    }
+
+    /** Клик курсором: longClick — долгий; при координатах курсор сначала переносится. */
+    public static void mouseClick(boolean longClick, Float x, Float y) {
+        if (x != null || y != null) mouseMove(x, y, null, null);
+        callMain(() -> {
+            RemapService s = instance;
+            s.mouse.tap(s.mouse.x(), s.mouse.y(), longClick);
+            return true;
+        }, false);
+    }
+
+    /** Снимок состояния курсора и настроек режима (любой поток). */
+    public org.json.JSONObject mouseInfo() {
+        return mouse != null ? mouse.info() : MouseMode.settingsJson(this);
+    }
+
+    /** Тап по координатам без режима мыши. */
+    public static void touch(float x, float y, boolean longClick) {
+        callMain(() -> {
+            instance.mouse.tap(x, y, longClick);
+            return true;
+        }, false);
+    }
+
+    /** Жест пальцем от курсора (fx, fy — направление, −1/0/1). */
+    public static void mouseSwipe(int fx, int fy) {
+        callMain(() -> {
+            RemapService s = instance;
+            if (!s.mouse.isOn()) s.mouse.open(false);
+            s.mouse.swipeDir(fx, fy);
+            return true;
+        }, false);
     }
 
     /**
@@ -254,6 +355,9 @@ public final class RemapService extends AccessibilityService {
             return true;
         }
 
+        // Режим мыши: курсор ведёт D-pad, OK и скролл; прочее идёт дальше.
+        if (mouse != null && mouse.onKey(event)) return true;
+
         // Панель открыта: навигацию и ОК ведём сами (не зависим от фокуса окна и kl бокса).
         if (panelView != null) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
@@ -312,9 +416,8 @@ public final class RemapService extends AccessibilityService {
                 if (event.getRepeatCount() > 0) {
                     // Авторепит ключа: при удержании «долгого» повторяем долгое,
                     // для чисто короткого репит выполняет короткое.
-                    if (st.longFired && acts.longPress != null) acts.longPress.perform(this);
-                    else if (acts.longPress == null && acts.click != null && !st.clickPending)
-                        acts.click.perform(this);
+                    if (st.longFired) fire(code, acts.longPress);
+                    else if (acts.longPress == null && !st.clickPending) fire(code, acts.click);
                     return true;
                 }
                 st.downSeen = true;
@@ -348,7 +451,7 @@ public final class RemapService extends AccessibilityService {
         if (acts.longPress != null) {
             Runnable longFire = () -> {
                 st.longFired = true;
-                acts.longPress.perform(this);
+                fire(code, acts.longPress);
             };
             st.timer = longFire;
             handler.postDelayed(longFire, Mappings.longMs(this));
@@ -368,14 +471,14 @@ public final class RemapService extends AccessibilityService {
         if (st.doubleArmed) {
             // Второе короткое завершилось: выполняем двойное.
             st.doubleArmed = false;
-            acts.doublePress.perform(this);
+            fire(code, acts.doublePress);
             resetPress(code, st);
             return;
         }
         if (st.clickPending) {
             // Короткое отложено в ожидании двойного: ждём окно.
             Runnable clickFire = () -> {
-                if (st.clickPending && acts.click != null) acts.click.perform(this);
+                if (st.clickPending) fire(code, acts.click);
                 resetPress(code, st);
             };
             st.timer = clickFire;
@@ -387,15 +490,26 @@ public final class RemapService extends AccessibilityService {
             st.clickPending = true;
             st.doubleArmed = true;
             Runnable clickFire = () -> {
-                if (st.clickPending && acts.click != null) acts.click.perform(this);
+                if (st.clickPending) fire(code, acts.click);
                 resetPress(code, st);
             };
             st.timer = clickFire;
             handler.postDelayed(clickFire, Mappings.doubleMs(this));
             return;
         }
-        if (acts.click != null) acts.click.perform(this);
+        fire(code, acts.click);
         resetPress(code, st);
+    }
+
+    /** Исполнить назначение кнопки (курсор запоминает, какая кнопка его открыла). */
+    private void fire(int code, MappingAction a) {
+        if (a == null) return;
+        firingKey = code;
+        try {
+            a.perform(this);
+        } finally {
+            firingKey = -1;
+        }
     }
 
     private void cancelTimer(PressState st) {
@@ -425,6 +539,24 @@ public final class RemapService extends AccessibilityService {
         handler.post(() -> {
             if (panelView == null) showPanel(); else hidePanel();
         });
+    }
+
+    /**
+     * Режим мыши: показать/скрыть (из действия). Любой поток: на главном кнопка
+     * запуска берётся из {@link #firingKey}, с прочего действие приходит через главный поток.
+     */
+    public void toggleMouse(boolean pick) {
+        mouseSet(null, pick);
+    }
+
+    public void setMouse(boolean on, boolean pick) {
+        mouseSet(on, pick);
+    }
+
+    /** Диалог питания системным действием; по настройке следом открывается курсор. Любой поток. */
+    public void powerDialog() {
+        performGlobalAction(GLOBAL_ACTION_POWER_DIALOG);
+        if (MouseMode.flag(this, MouseMode.PREF_AFTER_POWER, false)) mouseSet(true, false);
     }
 
     /** Часы: показать/скрыть (главный поток — WindowManager требует Looper). */
@@ -493,6 +625,7 @@ public final class RemapService extends AccessibilityService {
      */
     private void showPanel() {
         if (panelView != null) return;
+        if (mouse != null) mouse.close();
         int pad = dp(20);
 
         LinearLayout root = new LinearLayout(this);
@@ -558,7 +691,7 @@ public final class RemapService extends AccessibilityService {
         Log.d(TAG, "panel shown, tiles=" + panelButtons.size());
     }
 
-    private void hidePanel() {
+    void hidePanel() {
         if (panelView == null) return;
         WindowManager wm = getSystemService(WindowManager.class);
         try {

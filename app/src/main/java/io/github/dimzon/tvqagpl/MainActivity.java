@@ -56,6 +56,9 @@ public final class MainActivity extends Activity {
     private TextView status;
     private Button httpButton;
     private Button imeButton;
+    private Button mouseButton;
+    private Button mouseSettingsButton;
+    private TextView cursorProbeText;
     private Button sleepButton;
     private int sleepIndex;
     private static final int[] SLEEP_MINUTES = {0, 1, 5, 15, 30, 60};
@@ -105,6 +108,43 @@ public final class MainActivity extends Activity {
         imeButton.setAllCaps(false);
         imeButton.setOnClickListener(v -> toggleIme());
         root.addView(imeButton, margin());
+
+        mouseButton = new Button(this);
+        mouseButton.setAllCaps(false);
+        mouseButton.setOnClickListener(v -> {
+            if (RemapService.isRunning()) RemapService.mouseSet(null, false);
+            else android.widget.Toast.makeText(this, R.string.service_status_off,
+                    android.widget.Toast.LENGTH_SHORT).show();
+            refreshStatus();
+        });
+        root.addView(mouseButton, margin());
+
+        mouseSettingsButton = new Button(this);
+        mouseSettingsButton.setAllCaps(false);
+        mouseSettingsButton.setText(R.string.mouse_settings);
+        mouseSettingsButton.setOnClickListener(v -> startActivity(new Intent(this, MouseSettingsActivity.class)));
+        root.addView(mouseSettingsButton, margin());
+
+        // Поле проверки курсора: тап по шкале переставляет ползунок, удержание OK ведёт его.
+        cursorProbeText = new TextView(this);
+        cursorProbeText.setTooltipText(getString(R.string.mouse_probe_tip));
+        root.addView(cursorProbeText);
+        android.widget.SeekBar cursorProbe = new android.widget.SeekBar(this);
+        cursorProbe.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar bar, int progress, boolean fromUser) {
+                cursorProbeText.setText(getString(R.string.mouse_probe, progress));
+            }
+
+            @Override
+            public void onStartTrackingTouch(android.widget.SeekBar bar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(android.widget.SeekBar bar) {
+            }
+        });
+        root.addView(cursorProbe, margin());
 
         sleepButton = new Button(this);
         sleepButton.setAllCaps(false);
@@ -274,6 +314,14 @@ public final class MainActivity extends Activity {
         refreshHttpButton();
     }
 
+    /** Курсор сейчас на экране (статус кнопки). */
+    private boolean mouseOn;
+
+    private void refreshMouseButton() {
+        mouseButton.setText(getString(R.string.mouse_toggle,
+                getString(mouseOn ? R.string.mouse_on : R.string.mouse_off)));
+    }
+
     private void refreshImeButton() {
         int state = ImeBridgeService.isCurrent(this) ? R.string.ime_state_current
                 : ImeBridgeService.isEnabled(this) ? R.string.ime_state_enabled
@@ -302,6 +350,13 @@ public final class MainActivity extends Activity {
     private void refreshStatus() {
         refreshHttpButton();
         refreshImeButton();
+        try {
+            mouseOn = RemapService.peek() != null
+                    && RemapService.peek().mouseInfo().getBoolean("on");
+        } catch (Exception e) {
+            mouseOn = false;
+        }
+        refreshMouseButton();
         status.setText(RemapService.isRunning()
                 ? R.string.service_status_on
                 : R.string.service_status_off);

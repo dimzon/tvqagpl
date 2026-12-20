@@ -39,6 +39,11 @@ public enum Action {
     VOLUME_DOWN("Громкость: ниже"),
     PANEL("Панель действий"),
     CLOCK("Часы на экране"),
+    MOUSE("Курсор (мышь): переключить"),
+    MOUSE_ON("Курсор (мышь): включить"),
+    MOUSE_OFF("Курсор (мышь): выключить"),
+    MOUSE_PICK("Курсор: снять координаты"),
+    POWER_DIALOG("Диалог питания: показать"),
     OPEN_SETTINGS("Настройки устройства");
 
     private final String title;
@@ -91,6 +96,22 @@ public enum Action {
                 break;
             case CLOCK:
                 if (svc instanceof RemapService) ((RemapService) svc).toggleClock();
+                break;
+            case MOUSE:
+                if (svc instanceof RemapService) ((RemapService) svc).toggleMouse(false);
+                break;
+            case MOUSE_ON:
+                if (svc instanceof RemapService) ((RemapService) svc).setMouse(true, false);
+                break;
+            case MOUSE_OFF:
+                if (svc instanceof RemapService) ((RemapService) svc).setMouse(false, false);
+                break;
+            case MOUSE_PICK:
+                if (svc instanceof RemapService) ((RemapService) svc).toggleMouse(true);
+                break;
+            case POWER_DIALOG:
+                if (svc instanceof RemapService) ((RemapService) svc).powerDialog();
+                else svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG);
                 break;
             case OPEN_SETTINGS:
                 RemapService.launch(svc, new Intent(Settings.ACTION_SETTINGS));
