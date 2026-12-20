@@ -17,6 +17,7 @@
 package io.github.dimzon.tvqagpl;
 
 import android.accessibilityservice.AccessibilityService;
+import android.util.Log;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
 
@@ -32,6 +33,7 @@ public final class RemapService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         instance = this;
+        Log.d("tvQaGPL", "connected");
     }
 
     @Override

@@ -1,8 +1,12 @@
-# Локальная конфигурация
+# Локальная конфигурация и ключи
 /local.properties
 /.idea/
 *.iml
 /.gradle/
+*.keystore
+*.jks
+keystore.properties
+/keystore/
 
 # Артефакты сборки
 /build/

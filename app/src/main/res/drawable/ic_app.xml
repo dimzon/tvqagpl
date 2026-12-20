@@ -1,0 +1,13 @@
+<!-- Сгенерировано tools/icons/gen_icons.py — не править руками. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M26,4 H82 Q104,4 104,26 V82 Q104,104 82,104 H26 Q4,104 4,82 V26 Q4,4 26,4 Z" android:fillColor="#2E2844"/>
+    <path android:pathData="M54,14 C58,26 62,32 68,36 L54,44 L40,36 C46,32 50,26 54,14 Z" android:fillColor="#CFC8F2"/>
+    <path android:pathData="M54,94 C58,82 62,76 68,72 L54,64 L40,72 C46,76 50,82 54,94 Z" android:fillColor="#CFC8F2"/>
+    <path android:pathData="M14,54 C26,50 32,46 36,40 L44,54 L36,68 C32,62 26,58 14,54 Z" android:fillColor="#CFC8F2"/>
+    <path android:pathData="M94,54 C82,50 76,46 72,40 L64,54 L72,68 C76,62 82,58 94,54 Z" android:fillColor="#CFC8F2"/>
+    <path android:pathData="M54,42 a12,12 0 1,0 0.001,0 Z" android:fillColor="#7C6FE0"/>
+</vector>
