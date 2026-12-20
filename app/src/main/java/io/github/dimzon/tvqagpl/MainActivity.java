@@ -55,7 +55,10 @@ public final class MainActivity extends Activity {
     private LinearLayout mappingsBox;
     private TextView status;
     private Button httpButton;
+    private Button sleepButton;
+    private int sleepIndex;
     private HttpApiServer httpServer;
+    private static final int[] SLEEP_MINUTES = {0, 1, 5, 15, 30, 60};
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -80,6 +83,15 @@ public final class MainActivity extends Activity {
         httpButton.setAllCaps(false);
         httpButton.setOnClickListener(v -> toggleHttp());
         root.addView(httpButton, margin());
+
+        sleepButton = new Button(this);
+        sleepButton.setAllCaps(false);
+        sleepButton.setOnClickListener(v -> {
+            sleepIndex = (sleepIndex + 1) % SLEEP_MINUTES.length;
+            SleepTimer.set(this, SLEEP_MINUTES[sleepIndex]);
+            sleepButton.setText(sleepButtonText());
+        });
+        root.addView(sleepButton, margin());
 
         TextView mappingsTitle = new TextView(this);
         mappingsTitle.setText(R.string.mappings_title);
@@ -211,6 +223,11 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private String sleepButtonText() {
+        int min = SLEEP_MINUTES[sleepIndex];
+        return getString(R.string.sleep_timer) + ": " + (min == 0 ? "выкл" : min + " мин");
+    }
+
     private void refreshHttpButton() {
         boolean on = httpServer != null && httpServer.isRunning();
         httpButton.setText(getString(on ? R.string.http_on : R.string.http_off) + " (7878)");
@@ -233,6 +250,7 @@ public final class MainActivity extends Activity {
     private void refresh() {
         refreshEditor();
         refreshHttpButton();
+        sleepButton.setText(sleepButtonText());
         status.setText(RemapService.isRunning()
                 ? R.string.service_status_on
                 : R.string.service_status_off);

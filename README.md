@@ -27,6 +27,10 @@
   /api/settings?long_ms=&double_ms=; legacy: /keyevent?keycode=, /swipe, /task?screenState=
   (инжект через su input). Включается тумблером в приложении.
 - **Intent-API**: am start c add_key/add_press/add_action/add_app/remove_key.
+- **Макросы**: именованные последовательности шагов (действие / запуск приложения /
+  пауза в мс); вид действия «MACRO:<имя>»; создание через HTTP `/api/macro/set`.
+- **Сон-таймер**: AlarmManager RTC_WAKEUP, гасит экран клавишей SLEEP через su;
+  варианты в приложении (1/5/15/30/60 мин).
 
 ## Clean-room правило (важно)
 

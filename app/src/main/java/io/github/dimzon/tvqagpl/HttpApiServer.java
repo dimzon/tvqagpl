@@ -149,6 +149,12 @@ public final class HttpApiServer {
                 return testAction(q);
             case "/api/settings":
                 return settings(q);
+            case "/api/macros":
+                return macrosList();
+            case "/api/macro/set":
+                return macroSet(q);
+            case "/api/macro/delete":
+                return macroDelete(q);
             case "/keyevent":
                 return keyevent(q);
             case "/swipe":
@@ -281,6 +287,43 @@ public final class HttpApiServer {
         return new Response(200, "application/json", o.toString());
     }
 
+    /** Список макросов: имя → шаги (JSON-строка как сохранена). */
+    private Response macrosList() {
+        JSONObject o = new JSONObject();
+        for (Map.Entry<String, String> e : Macros.all(context).entrySet()) {
+            try {
+                o.put(e.getKey(), e.getValue());
+            } catch (Exception ignored) {
+            }
+        }
+        return new Response(200, "application/json", o.toString());
+    }
+
+    /** /api/macro/set?name=N&steps=<URL-encoded JSON array> */
+    private Response macroSet(Map<String, String> q) {
+        String name = q.get("name");
+        String steps = q.get("steps");
+        if (name == null || name.isEmpty() || steps == null || steps.isEmpty()) {
+            return new Response(400, "application/json", "{\"error\":\"missing_name_or_steps\"}");
+        }
+        try {
+            new JSONArray(steps);
+        } catch (Exception e) {
+            return new Response(400, "application/json", "{\"error\":\"bad_steps_json\"}");
+        }
+        Macros.set(context, name, steps);
+        return new Response(200, "text/plain", "ok");
+    }
+
+    private Response macroDelete(Map<String, String> q) {
+        String name = q.get("name");
+        if (name == null || name.isEmpty()) {
+            return new Response(400, "application/json", "{\"error\":\"missing_name\"}");
+        }
+        Macros.delete(context, name);
+        return new Response(200, "text/plain", "ok");
+    }
+
     private Response keyevent(Map<String, String> q) {
         String codeStr = q.get("keycode");
         int keycode;
@@ -324,16 +367,9 @@ public final class HttpApiServer {
 
     /** Инжект командой оболочки: требуется root-adb/su на боксе. */
     private Response shellInject(String command, String what) {
-        try {
-            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", command});
-            int rc = p.waitFor();
-            if (rc == 0) return new Response(200, "text/plain", "ok");
-            return new Response(503, "application/json",
-                    "{\"error\":\"inject_failed\",\"exit\":" + rc + "}");
-        } catch (Exception e) {
-            return new Response(503, "application/json",
-                    "{\"error\":\"no_root\",\"detail\":\"" + what + "\"}");
-        }
+        if (Shell.su(command)) return new Response(200, "text/plain", "ok");
+        return new Response(503, "application/json",
+                "{\"error\":\"no_root\",\"detail\":\"" + what + "\"}");
     }
 
     private void respond(Socket socket, int status, String contentType, String body)

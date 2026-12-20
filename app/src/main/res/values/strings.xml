@@ -13,4 +13,5 @@
     <string name="http_on">HTTP API: включен</string>
     <string name="http_off">HTTP API: выключен</string>
     <string name="mappings_title">Назначения</string>
+    <string name="sleep_timer">Сон-таймер</string>
 </resources>
