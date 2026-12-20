@@ -84,6 +84,20 @@ public final class Mappings {
                 .apply();
     }
 
+    /** Порог «долгого» нажатия, мс (настраивается через /api/settings). */
+    public static long longMs(Context c) {
+        return prefs(c).getLong("timing_long_ms", 500);
+    }
+
+    /** Окно «двойного» нажатия, мс (настраивается через /api/settings). */
+    public static long doubleMs(Context c) {
+        return prefs(c).getLong("timing_double_ms", 300);
+    }
+
+    public static void setTimings(Context c, long longMs, long doubleMs) {
+        prefs(c).edit().putLong("timing_long_ms", longMs).putLong("timing_double_ms", doubleMs).apply();
+    }
+
     /** Все кнопки с назначениями, отсортированные по коду. */
     public static TreeMap<Integer, Presses> all(Context c) {
         TreeMap<Integer, Presses> out = new TreeMap<>();

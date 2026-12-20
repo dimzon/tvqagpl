@@ -17,10 +17,12 @@
 package io.github.dimzon.tvqagpl;
 
 import android.content.Context;
+import android.content.Intent;
 import android.media.AudioManager;
 import android.os.SystemClock;
 import android.view.KeyEvent;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -137,6 +139,16 @@ public final class HttpApiServer {
         switch (path) {
             case "/api/app-info":
                 return appInfo();
+            case "/api/keycodes":
+                return keycodes();
+            case "/api/mappings":
+                return mappingsJson();
+            case "/api/mapping/set":
+                return mappingSet(q);
+            case "/api/test-action":
+                return testAction(q);
+            case "/api/settings":
+                return settings(q);
             case "/keyevent":
                 return keyevent(q);
             case "/swipe":
@@ -149,7 +161,6 @@ public final class HttpApiServer {
     }
 
     private Response appInfo() {
-        int mappings = Mappings.all(context).size();
         JSONObject o = new JSONObject();
         try {
             o.put("app", "tvQaGPL");
@@ -157,7 +168,114 @@ public final class HttpApiServer {
             o.put("version", BuildVersion.get(context));
             o.put("service_running", RemapService.isRunning());
             o.put("http_port", DEFAULT_PORT);
-            o.put("mappings", mappings);
+            o.put("mappings", Mappings.all(context).size());
+            o.put("long_ms", Mappings.longMs(context));
+            o.put("double_ms", Mappings.doubleMs(context));
+        } catch (Exception ignored) {
+        }
+        return new Response(200, "application/json", o.toString());
+    }
+
+    private Response keycodes() {
+        JSONArray arr = new JSONArray();
+        for (int code : KeyCatalog.SOURCE_KEYCODES) {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("keycode", code);
+                o.put("name", KeyCatalog.label(code));
+            } catch (Exception ignored) {
+            }
+            arr.put(o);
+        }
+        return new Response(200, "application/json", arr.toString());
+    }
+
+    private Response mappingsJson() {
+        JSONArray arr = new JSONArray();
+        try {
+            for (Map.Entry<Integer, Mappings.Presses> e : Mappings.all(context).entrySet()) {
+                JSONObject o = new JSONObject();
+                o.put("keycode", e.getKey());
+                o.put("name", KeyCatalog.label(e.getKey()));
+                JSONObject ps = new JSONObject();
+                Mappings.Presses p = e.getValue();
+                if (p.click != null) ps.put("click", p.click.spec());
+                if (p.longPress != null) ps.put("long", p.longPress.spec());
+                if (p.doublePress != null) ps.put("double", p.doublePress.spec());
+                o.put("presses", ps);
+                arr.put(o);
+            }
+        } catch (Exception ignored) {
+        }
+        return new Response(200, "application/json", arr.toString());
+    }
+
+    /** HTTP-редактирование: /api/mapping/set?keycode=&press=click|long|double&action=|app=|spec= ; press=none удаляет. */
+    private Response mappingSet(Map<String, String> q) {
+        String keyStr = q.get("keycode");
+        int keycode;
+        try {
+            keycode = Integer.parseInt(keyStr == null ? "" : keyStr.trim());
+        } catch (NumberFormatException e) {
+            return new Response(400, "application/json", "{\"error\":\"bad_keycode\"}");
+        }
+        String pressStr = q.getOrDefault("press", "click");
+        Mappings.Press press = "long".equals(pressStr) ? Mappings.Press.LONG
+                : "double".equals(pressStr) ? Mappings.Press.DOUBLE : Mappings.Press.CLICK;
+        if ("none".equals(pressStr)) {
+            Mappings.removeAll(context, keycode);
+            return new Response(200, "text/plain", "removed");
+        }
+        String spec = q.get("action") != null ? q.get("action")
+                : q.get("app") != null ? MappingAction.APP_PREFIX + q.get("app")
+                : q.get("spec");
+        if (spec == null || spec.isEmpty()) {
+            return new Response(400, "application/json", "{\"error\":\"missing_spec\"}");
+        }
+        Mappings.put(context, keycode, press, MappingAction.parse(spec));
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** Исполнение действия по спеке (для тестов и интеграций). */
+    private Response testAction(Map<String, String> q) {
+        String spec = q.get("spec") != null ? q.get("spec")
+                : q.get("app") != null ? MappingAction.APP_PREFIX + q.get("app") : null;
+        if (spec == null || spec.isEmpty()) {
+            return new Response(400, "application/json", "{\"error\":\"missing_spec\"}");
+        }
+        MappingAction a = MappingAction.parse(spec);
+        if (RemapService.isRunning()) {
+            a.perform(RemapService.peekInstance());
+            return new Response(200, "text/plain", "ok");
+        }
+        if (a.appPackage != null) {
+            Intent i = AppLauncher.launchIntentForPackage(context, a.appPackage);
+            if (i != null) {
+                context.startActivity(i);
+                return new Response(200, "text/plain", "ok");
+            }
+        }
+        return new Response(503, "application/json", "{\"error\":\"service_not_running\"}");
+    }
+
+    /** Настройки таймингов нажатий: long_ms / double_ms. */
+    private Response settings(Map<String, String> q) {
+        long longMs = Mappings.longMs(context);
+        long doubleMs = Mappings.doubleMs(context);
+        try {
+            if (q.containsKey("long_ms")) longMs = Long.parseLong(q.get("long_ms"));
+            if (q.containsKey("double_ms")) doubleMs = Long.parseLong(q.get("double_ms"));
+        } catch (NumberFormatException e) {
+            return new Response(400, "application/json", "{\"error\":\"bad_number\"}");
+        }
+        if (longMs < 100 || doubleMs < 50 || longMs > 5000 || doubleMs > 2000) {
+            return new Response(400, "application/json", "{\"error\":\"out_of_range\"}");
+        }
+        Mappings.setTimings(context, longMs, doubleMs);
+        JSONObject o = new JSONObject();
+        try {
+            o.put("long_ms", longMs);
+            o.put("double_ms", doubleMs);
         } catch (Exception ignored) {
         }
         return new Response(200, "application/json", o.toString());

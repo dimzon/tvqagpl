@@ -62,10 +62,6 @@ public final class RemapService extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<Integer, PressState> presses = new HashMap<>();
 
-    /** Порог удержания (мс) для «долгого» нажатия. */
-    private static final long LONG_MS = 500;
-    /** Окно (мс) ожидания второго нажатия для «двойного». */
-    private static final long DOUBLE_MS = 300;
 
     /** Состояние машины нажатий одной кнопки. */
     private static final class PressState {
@@ -95,6 +91,11 @@ public final class RemapService extends AccessibilityService {
     /** Живет ли служба (для статусной строки в приложении). */
     public static boolean isRunning() {
         return instance != null;
+    }
+
+    /** Текущий экземпляр службы для исполнения действий (null — не запущена). */
+    public static AccessibilityService peekInstance() {
+        return instance;
     }
 
     /**
@@ -260,7 +261,7 @@ public final class RemapService extends AccessibilityService {
                 acts.longPress.perform(this);
             };
             st.timer = longFire;
-            handler.postDelayed(longFire, LONG_MS);
+            handler.postDelayed(longFire, Mappings.longMs(this));
         } else if (acts.click != null && acts.doublePress != null) {
             st.clickPending = true;
         }
@@ -288,7 +289,7 @@ public final class RemapService extends AccessibilityService {
                 resetPress(code, st);
             };
             st.timer = clickFire;
-            handler.postDelayed(clickFire, DOUBLE_MS);
+            handler.postDelayed(clickFire, Mappings.doubleMs(this));
             return;
         }
         if (acts.doublePress != null && acts.click != null) {
@@ -300,7 +301,7 @@ public final class RemapService extends AccessibilityService {
                 resetPress(code, st);
             };
             st.timer = clickFire;
-            handler.postDelayed(clickFire, DOUBLE_MS);
+            handler.postDelayed(clickFire, Mappings.doubleMs(this));
             return;
         }
         if (acts.click != null) acts.click.perform(this);

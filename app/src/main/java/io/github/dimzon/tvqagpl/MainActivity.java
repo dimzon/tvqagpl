@@ -44,21 +44,6 @@ public final class MainActivity extends Activity {
 
     private static final String TAG = "tvQaGPL";
 
-    private static final int[] SOURCE_KEYCODES = {
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
-            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_HOME,
-            KeyEvent.KEYCODE_APP_SWITCH, KeyEvent.KEYCODE_MENU,
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY,
-            KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_NEXT,
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
-            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_STOP,
-            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE,
-            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN,
-            KeyEvent.KEYCODE_PROG_RED, KeyEvent.KEYCODE_PROG_GREEN,
-            KeyEvent.KEYCODE_PROG_YELLOW, KeyEvent.KEYCODE_PROG_BLUE,
-            KeyEvent.KEYCODE_CAPTIONS, KeyEvent.KEYCODE_GUIDE,
-    };
 
     private int keyIndex;
     /** Индексы выбора для видов нажатия: 0 — «—», далее Action, затем приложения. */
@@ -108,7 +93,7 @@ public final class MainActivity extends Activity {
         keyButton = new Button(this);
         keyButton.setAllCaps(false);
         keyButton.setOnClickListener(v -> {
-            keyIndex = (keyIndex + 1) % SOURCE_KEYCODES.length;
+            keyIndex = (keyIndex + 1) % KeyCatalog.SOURCE_KEYCODES.length;
             keyButton.setText(keyButtonText());
         });
         root.addView(keyButton, margin());
@@ -206,7 +191,7 @@ public final class MainActivity extends Activity {
     }
 
     private String keyButtonText() {
-        return getString(R.string.editor_key_from) + " " + keyLabel(SOURCE_KEYCODES[keyIndex]);
+        return getString(R.string.editor_key_from) + " " + keyLabel(KeyCatalog.SOURCE_KEYCODES[keyIndex]);
     }
 
     private String kindButtonText(int kindIdx, String kindTitle) {
@@ -284,7 +269,7 @@ public final class MainActivity extends Activity {
 
     /** ДОБАВИТЬ: каждый выбранный вид нажатия пишет своё назначение. */
     private void addMapping() {
-        int key = SOURCE_KEYCODES[keyIndex];
+        int key = KeyCatalog.SOURCE_KEYCODES[keyIndex];
         boolean any = false;
         if (kindSel[0] > 0) {
             Mappings.put(this, key, Mappings.Press.CLICK, catalog().get(kindSel[0]));
