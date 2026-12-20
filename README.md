@@ -38,7 +38,9 @@
   /api/mapping/set?keycode=&press=&action=|app=, /api/test-action?spec=,
   /api/settings?long_ms=&double_ms=, /api/macros, /api/macro/set|delete,
   /api/getevent, /api/getevent/set|delete, /api/media-info;
-  legacy: /keyevent?keycode=, /swipe, /task?screenState= (инжект через su input).
+  legacy: /keyevent?keycode=, /swipe, /task?screenState=, /text?text=
+  (su input text; только ASCII — ограничение самого input), /screenshot
+  (PNG экрана в теле ответа). Инжект — через su input.
   Автостарт при подключении службы, если включался тумблером (один экземпляр
   на процесс, SO_REUSEADDR + ретраи bind).
 - **Запуск активити из службы** на PIE+ (targetSdk 28+ блокирует startActivity

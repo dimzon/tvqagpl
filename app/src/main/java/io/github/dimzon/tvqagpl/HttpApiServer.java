@@ -126,7 +126,7 @@ public final class HttpApiServer {
                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
             String requestLine = in.readLine();
             if (requestLine == null || !requestLine.startsWith("GET")) {
-                respond(socket, 405, "application/json", "{\"error\":\"method_not_allowed\"}");
+                respond(socket, new Response(405, "application/json", "{\"error\":\"method_not_allowed\"}"));
                 return;
             }
             // Строку запроса и заголовки дочитываем до пустой строки.
@@ -149,10 +149,10 @@ public final class HttpApiServer {
                 }
             }
             Response r = route(path, query);
-            respond(socket, r.status, r.contentType, r.body);
+            respond(socket, r);
         } catch (Exception e) {
             try {
-                respond(socket, 500, "application/json", "{\"error\":\"internal\"}");
+                respond(socket, new Response(500, "application/json", "{\"error\":\"internal\"}"));
             } catch (Exception ignored) {
             }
         } finally {
@@ -197,6 +197,10 @@ public final class HttpApiServer {
                 return shellInject(swipeCommand(q), "swipe");
             case "/task":
                 return task(q);
+            case "/text":
+                return text(q);
+            case "/screenshot":
+                return screenshot();
             default:
                 return new Response(404, "application/json", "{\"error\":\"not_found\"}");
         }
@@ -504,6 +508,25 @@ public final class HttpApiServer {
                 + " " + num(q, "y2") + " " + num(q, "dur");
     }
 
+    /** /text?text=… — ввод в сфокусированное поле (su input text). */
+    private Response text(Map<String, String> q) {
+        String t = q.get("text");
+        if (t == null || t.isEmpty()) {
+            return new Response(400, "application/json", "{\"error\":\"missing_text\"}");
+        }
+        if (Shell.inputText(t)) return new Response(200, "text/plain", "ok");
+        return new Response(503, "application/json", "{\"error\":\"no_root\"}");
+    }
+
+    /** /screenshot — PNG текущего экрана в теле ответа (su screencap). */
+    private Response screenshot() {
+        byte[] png = Shell.screencap();
+        if (png == null) {
+            return new Response(503, "application/json", "{\"error\":\"no_root\"}");
+        }
+        return Response.binary(200, "image/png", png);
+    }
+
     private static String num(Map<String, String> q, String k) {
         String v = q.get(k);
         return v == null || v.isEmpty() ? "0" : v;
@@ -516,12 +539,13 @@ public final class HttpApiServer {
                 "{\"error\":\"no_root\",\"detail\":\"" + what + "\"}");
     }
 
-    private void respond(Socket socket, int status, String contentType, String body)
-            throws Exception {
-        byte[] bytes = (body == null ? "" : body).getBytes(StandardCharsets.UTF_8);
+    private void respond(Socket socket, Response r) throws Exception {
+        byte[] bytes = r.bytes != null ? r.bytes
+                : (r.body == null ? "" : r.body).getBytes(StandardCharsets.UTF_8);
         OutputStream out = socket.getOutputStream();
-        String head = "HTTP/1.1 " + status + " " + reason(status) + "\r\n"
-                + "Content-Type: " + contentType + "; charset=utf-8\r\n"
+        String charsetSuffix = r.bytes != null ? "" : "; charset=utf-8";
+        String head = "HTTP/1.1 " + r.status + " " + reason(r.status) + "\r\n"
+                + "Content-Type: " + r.contentType + charsetSuffix + "\r\n"
                 + "Content-Length: " + bytes.length + "\r\n"
                 + "Connection: close\r\n\r\n";
         out.write(head.getBytes(StandardCharsets.UTF_8));
@@ -540,16 +564,26 @@ public final class HttpApiServer {
         }
     }
 
-    /** Ответ HTTP: статус, тип и тело. */
+    /** Ответ HTTP: статус, тип и тело (текст или байты). */
     private static final class Response {
         final int status;
         final String contentType;
         final String body;
+        final byte[] bytes;
+
+        static Response binary(int status, String contentType, byte[] bytes) {
+            return new Response(status, contentType, null, bytes);
+        }
 
         Response(int status, String contentType, String body) {
+            this(status, contentType, body, null);
+        }
+
+        private Response(int status, String contentType, String body, byte[] bytes) {
             this.status = status;
             this.contentType = contentType;
             this.body = body;
+            this.bytes = bytes;
         }
     }
 

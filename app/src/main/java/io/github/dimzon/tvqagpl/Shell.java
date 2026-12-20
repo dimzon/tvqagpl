@@ -19,6 +19,8 @@ package io.github.dimzon.tvqagpl;
 import android.content.Context;
 import android.content.Intent;
 
+import java.io.InputStream;
+
 /** Оболочечные команды с привилегиями root (root-adb/su боксы). */
 public final class Shell {
     private Shell() {
@@ -58,5 +60,31 @@ public final class Shell {
             if (intent.getData() != null) cmd.append(" -d ").append(intent.getData());
         }
         return su(cmd.toString());
+    }
+
+    /** screencap -p в stdout (PNG); null — нет root или пусто. */
+    public static byte[] screencap() {
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "screencap -p"});
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            InputStream in = p.getInputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            p.waitFor();
+            return p.exitValue() == 0 && bos.size() > 0 ? bos.toByteArray() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Ввод текста в сфокусированное поле: su input text. Пробелы — %s
+     * (input text их не принимает), кавычки экранируются для su -c.
+     */
+    public static boolean inputText(String text) {
+        if (text == null || text.isEmpty()) return false;
+        String safe = text.replace("'", "'\\''").replace(" ", "%s");
+        return su("input text '" + safe + "'");
     }
 }
