@@ -416,7 +416,7 @@ public final class HttpApiServer {
             return new Response(400, "application/json", "{\"error\":\"missing_spec\"}");
         }
         MappingAction a = MappingAction.parse(spec);
-        if (a.action == null && a.appPackage == null && a.macroName == null) {
+        if (!a.hasEffect()) {
             return new Response(400, "application/json", "{\"error\":\"bad_spec\"}");
         }
         Mappings.put(context, RemapService.GETEVENT_BASE + linuxCode, press, a);
