@@ -1,0 +1,268 @@
+/* tvQaGPL — свободный ремаппер кнопок пульта для Android TV.
+ * Copyright (C) 2026 Dmitry Alexandrov
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+package io.github.dimzon.tvqagpl;
+
+import android.content.Context;
+import android.media.AudioManager;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Встроенный HTTP API-сервер (порт по умолчанию 7878): минимальный HTTP/1.1
+ * на ServerSocket, поток на соединение. Эндпоинты:
+ *   GET /api/app-info                      — инфо о приложении и назначениях
+ *   GET /keyevent?keycode=N[&action=0|1]   — инжект клавиши (su input keyevent)
+ *   GET /swipe?x=&y=&x2=&y2=&dur=          — инжект свайпа (su input swipe)
+ *   GET /task?screenState=0|1|2            — экран выкл/вкл/переключить (su)
+ * Ответы text/plain или application/json; ошибки — {"error":"..."}.
+ * Аутентификации нет: включать только в доверенной сети (как legacy у tvQA).
+ */
+public final class HttpApiServer {
+
+    public static final int DEFAULT_PORT = 7878;
+
+    private final Context context;
+    private ServerSocket serverSocket;
+    private ExecutorService pool;
+
+    public HttpApiServer(Context context) {
+        this.context = context.getApplicationContext();
+    }
+
+    /** Слушает порт; бросает IOException, если порт занят. */
+    public void start(int port) throws java.io.IOException {
+        if (serverSocket != null && !serverSocket.isClosed()) return;
+        serverSocket = new ServerSocket(port, 64);
+        pool = Executors.newCachedThreadPool();
+        Thread acceptor = new Thread(() -> {
+            while (serverSocket != null && !serverSocket.isClosed()) {
+                try {
+                    Socket s = serverSocket.accept();
+                    pool.execute(() -> serve(s));
+                } catch (Exception e) {
+                    if (serverSocket == null || serverSocket.isClosed()) break;
+                }
+            }
+        }, "tvQaGPL-HttpApi");
+        acceptor.setDaemon(true);
+        acceptor.start();
+    }
+
+    public void stop() {
+        try {
+            if (serverSocket != null) serverSocket.close();
+        } catch (Exception ignored) {
+        }
+        serverSocket = null;
+        if (pool != null) pool.shutdownNow();
+    }
+
+    public boolean isRunning() {
+        return serverSocket != null && !serverSocket.isClosed();
+    }
+
+    private void serve(Socket socket) {
+        try {
+            socket.setSoTimeout(5000);
+            BufferedReader in = new BufferedReader(
+                    new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            String requestLine = in.readLine();
+            if (requestLine == null || !requestLine.startsWith("GET")) {
+                respond(socket, 405, "application/json", "{\"error\":\"method_not_allowed\"}");
+                return;
+            }
+            // Строку запроса и заголовки дочитываем до пустой строки.
+            Map<String, String> headers = new LinkedHashMap<>();
+            String line;
+            while ((line = in.readLine()) != null && !line.isEmpty()) {
+                int colon = line.indexOf(':');
+                if (colon > 0) headers.put(line.substring(0, colon).trim().toLowerCase(), line.substring(colon + 1).trim());
+            }
+            int q = requestLine.indexOf('?');
+            String path = requestLine.substring(requestLine.indexOf(' ') + 1,
+                    q < 0 ? requestLine.lastIndexOf(' ') : q);
+            Map<String, String> query = new LinkedHashMap<>();
+            if (q >= 0) {
+                for (String pair : requestLine.substring(q + 1, requestLine.lastIndexOf(' ')).split("&")) {
+                    int eq = pair.indexOf('=');
+                    if (eq < 0) query.put(pair, "");
+                    else query.put(URLDecoder.decode(pair.substring(0, eq), "UTF-8"),
+                            URLDecoder.decode(pair.substring(eq + 1), "UTF-8"));
+                }
+            }
+            Response r = route(path, query);
+            respond(socket, r.status, r.contentType, r.body);
+        } catch (Exception e) {
+            try {
+                respond(socket, 500, "application/json", "{\"error\":\"internal\"}");
+            } catch (Exception ignored) {
+            }
+        } finally {
+            try {
+                socket.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private Response route(String path, Map<String, String> q) {
+        switch (path) {
+            case "/api/app-info":
+                return appInfo();
+            case "/keyevent":
+                return keyevent(q);
+            case "/swipe":
+                return shellInject(swipeCommand(q), "swipe");
+            case "/task":
+                return task(q);
+            default:
+                return new Response(404, "application/json", "{\"error\":\"not_found\"}");
+        }
+    }
+
+    private Response appInfo() {
+        int mappings = Mappings.all(context).size();
+        JSONObject o = new JSONObject();
+        try {
+            o.put("app", "tvQaGPL");
+            o.put("package", context.getPackageName());
+            o.put("version", BuildVersion.get(context));
+            o.put("service_running", RemapService.isRunning());
+            o.put("http_port", DEFAULT_PORT);
+            o.put("mappings", mappings);
+        } catch (Exception ignored) {
+        }
+        return new Response(200, "application/json", o.toString());
+    }
+
+    private Response keyevent(Map<String, String> q) {
+        String codeStr = q.get("keycode");
+        int keycode;
+        try {
+            keycode = Integer.parseInt(codeStr == null ? "" : codeStr.trim());
+        } catch (NumberFormatException e) {
+            return new Response(400, "application/json", "{\"error\":\"bad_keycode\"}");
+        }
+        // Сначала пробуем возможности службы (глобальные/медиа/громкость),
+        // для прочих кодов — su input keyevent.
+        if (RemapService.isRunning() && RemapService.performKeycode(context, keycode)) {
+            return new Response(200, "text/plain", "ok");
+        }
+        return shellInject("input keyevent " + keycode, "keyevent");
+    }
+
+    private Response task(Map<String, String> q) {
+        String s = q.get("screenState");
+        int screenState;
+        try {
+            screenState = Integer.parseInt(s == null ? "" : s.trim());
+        } catch (NumberFormatException e) {
+            return new Response(400, "application/json", "{\"error\":\"bad_screenState\"}");
+        }
+        String key;
+        if (screenState == 0 || screenState == 2) key = String.valueOf(KeyEvent.KEYCODE_SLEEP);
+        else if (screenState == 1) key = String.valueOf(KeyEvent.KEYCODE_WAKEUP);
+        else return new Response(400, "application/json", "{\"error\":\"bad_screenState\"}");
+        return shellInject("input keyevent " + key, "task");
+    }
+
+    private String swipeCommand(Map<String, String> q) {
+        return "input swipe " + num(q, "x") + " " + num(q, "y") + " " + num(q, "x2")
+                + " " + num(q, "y2") + " " + num(q, "dur");
+    }
+
+    private static String num(Map<String, String> q, String k) {
+        String v = q.get(k);
+        return v == null || v.isEmpty() ? "0" : v;
+    }
+
+    /** Инжект командой оболочки: требуется root-adb/su на боксе. */
+    private Response shellInject(String command, String what) {
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", command});
+            int rc = p.waitFor();
+            if (rc == 0) return new Response(200, "text/plain", "ok");
+            return new Response(503, "application/json",
+                    "{\"error\":\"inject_failed\",\"exit\":" + rc + "}");
+        } catch (Exception e) {
+            return new Response(503, "application/json",
+                    "{\"error\":\"no_root\",\"detail\":\"" + what + "\"}");
+        }
+    }
+
+    private void respond(Socket socket, int status, String contentType, String body)
+            throws Exception {
+        byte[] bytes = (body == null ? "" : body).getBytes(StandardCharsets.UTF_8);
+        OutputStream out = socket.getOutputStream();
+        String head = "HTTP/1.1 " + status + " " + reason(status) + "\r\n"
+                + "Content-Type: " + contentType + "; charset=utf-8\r\n"
+                + "Content-Length: " + bytes.length + "\r\n"
+                + "Connection: close\r\n\r\n";
+        out.write(head.getBytes(StandardCharsets.UTF_8));
+        out.write(bytes);
+        out.flush();
+    }
+
+    private static String reason(int code) {
+        switch (code) {
+            case 200: return "OK";
+            case 400: return "Bad Request";
+            case 404: return "Not Found";
+            case 405: return "Method Not Allowed";
+            case 503: return "Service Unavailable";
+            default: return "Internal Server Error";
+        }
+    }
+
+    /** Ответ HTTP: статус, тип и тело. */
+    private static final class Response {
+        final int status;
+        final String contentType;
+        final String body;
+
+        Response(int status, String contentType, String body) {
+            this.status = status;
+            this.contentType = contentType;
+            this.body = body;
+        }
+    }
+
+    /** Хелпер версии (BuildConfig отключён). */
+    private static final class BuildVersion {
+        static String get(Context c) {
+            try {
+                return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+            } catch (Exception e) {
+                return "?";
+            }
+        }
+    }
+}

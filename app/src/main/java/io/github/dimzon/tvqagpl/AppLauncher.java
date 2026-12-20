@@ -51,6 +51,34 @@ public final class AppLauncher {
         return label == null ? ri.activityInfo.packageName : label;
     }
 
+    /** Лейбл приложения по пакету; если пакет не найден — сам пакет. */
+    public static CharSequence labelOf(Context c, String packageName) {
+        Intent main = new Intent(Intent.ACTION_MAIN).setPackage(packageName)
+                .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
+        PackageManager pm = c.getPackageManager();
+        List<ResolveInfo> ri = pm.queryIntentActivities(main, 0);
+        if (ri != null && !ri.isEmpty()) return label(c, ri.get(0));
+        return packageName;
+    }
+
+    /** Интент запуска по пакету (LEANBACK- или обычный лаунчер); null — запускать нечем. */
+    public static Intent launchIntentForPackage(Context c, String packageName) {
+        PackageManager pm = c.getPackageManager();
+        Intent leanback = new Intent(Intent.ACTION_MAIN).setPackage(packageName)
+                .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
+        List<ResolveInfo> ri = pm.queryIntentActivities(leanback, 0);
+        if (ri == null || ri.isEmpty()) {
+            Intent regular = new Intent(Intent.ACTION_MAIN).setPackage(packageName)
+                    .addCategory(Intent.CATEGORY_LAUNCHER);
+            ri = pm.queryIntentActivities(regular, 0);
+        }
+        if (ri == null || ri.isEmpty()) return null;
+        return new Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_LAUNCHER)
+                .setClassName(ri.get(0).activityInfo.packageName, ri.get(0).activityInfo.name)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
     /** Интент запуска конкретного приложения (NEW_TASK — стартуем из службы). */
     public static Intent launchIntent(ResolveInfo ri) {
         return new Intent(Intent.ACTION_MAIN)

@@ -29,19 +29,21 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Редактор назначений «кнопка пульта → действие»: статус службы, переход в системные
- * настройки спецвозможностей, список назначений (тап по строке — удалить) и добавление.
- * Кнопка/действие выбираются кнопками-циклами (тап — шаг на одну позицию) — без попапов,
- * чтобы управление было одинаково надёжным с пульта и по adb. Интерфейс собран
- * программно из framework-виджетов, без XML-лейаутов и зависимостей.
+ * Редактор назначений: кнопка пульта и три вида нажатий (короткое/долгое/двойное),
+ * каждому виду назначается действие или запуск приложения. Выбор — кнопки-циклы
+ * (тап — шаг на одну позицию), детерминированные и с пульта, и по adb.
+ * Здесь же — тумблер встроенного HTTP API-сервера (порт 7878).
  */
 public final class MainActivity extends Activity {
 
-    /** Кнопки, которые имеет смысл перехватывать на пульте ТВ-бокса. */
+    private static final String TAG = "tvQaGPL";
+
     private static final int[] SOURCE_KEYCODES = {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
@@ -59,11 +61,16 @@ public final class MainActivity extends Activity {
     };
 
     private int keyIndex;
-    private int actionIndex;
+    /** Индексы выбора для видов нажатия: 0 — «—», далее Action, затем приложения. */
+    private final int[] kindSel = new int[Mappings.Press.values().length];
+    private List<MappingAction> catalog;
+
     private Button keyButton;
-    private Button actionButton;
+    private final Button[] kindButtons = new Button[Mappings.Press.values().length];
     private LinearLayout mappingsBox;
     private TextView status;
+    private Button httpButton;
+    private HttpApiServer httpServer;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -84,6 +91,11 @@ public final class MainActivity extends Activity {
         accessibility.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         root.addView(accessibility);
 
+        httpButton = new Button(this);
+        httpButton.setAllCaps(false);
+        httpButton.setOnClickListener(v -> toggleHttp());
+        root.addView(httpButton, margin());
+
         TextView mappingsTitle = new TextView(this);
         mappingsTitle.setText(R.string.mappings_title);
         mappingsTitle.setTextSize(16);
@@ -101,13 +113,21 @@ public final class MainActivity extends Activity {
         });
         root.addView(keyButton, margin());
 
-        actionButton = new Button(this);
-        actionButton.setAllCaps(false);
-        actionButton.setOnClickListener(v -> {
-            actionIndex = (actionIndex + 1) % Action.values().length;
-            actionButton.setText(actionButtonText());
-        });
-        root.addView(actionButton, margin());
+        String[] kindTitles = {
+                getString(R.string.kind_click),
+                getString(R.string.kind_long),
+                getString(R.string.kind_double),
+        };
+        for (int i = 0; i < kindButtons.length; i++) {
+            final int idx = i;
+            kindButtons[i] = new Button(this);
+            kindButtons[i].setAllCaps(false);
+            kindButtons[i].setOnClickListener(v -> {
+                kindSel[idx] = (kindSel[idx] + 1) % catalog().size();
+                kindButtons[idx].setText(kindButtonText(idx, kindTitles[idx]));
+            });
+            root.addView(kindButtons[i], margin());
+        }
 
         Button add = new Button(this);
         add.setText(R.string.add_mapping);
@@ -117,8 +137,6 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
         setContentView(scroll);
-
-        refreshEditor();
     }
 
     @Override
@@ -129,22 +147,28 @@ public final class MainActivity extends Activity {
         refresh();
     }
 
-    /**
-     * Intent-API редактирования назначений (для adb и будущих интеграций):
-     * add_key (int) + add_action (String = имя Action), remove_key (int).
-     */
+    /** Intent-API: add_key/add_press/add_action/add_app, remove_key. */
     private void applyIntentEdits(Intent in) {
         if (in == null) return;
         if (in.hasExtra("remove_key")) {
             int rk = in.getIntExtra("remove_key", 0);
-            Mappings.remove(this, rk);
-            Log.d("tvQaGPL", "intent edit: remove key=" + rk);
+            Mappings.removeAll(this, rk);
+            Log.d(TAG, "intent edit: remove key=" + rk);
         }
         int addKey = in.getIntExtra("add_key", -1);
-        String addAction = in.getStringExtra("add_action");
-        if (addKey >= 0 && addAction != null) {
-            Mappings.put(this, addKey, Action.parse(addAction));
-            Log.d("tvQaGPL", "intent edit: add key=" + addKey + " action=" + addAction);
+        if (addKey < 0) return;
+        String press = in.getStringExtra("add_press");
+        Mappings.Press p = Mappings.Press.CLICK;
+        if ("long".equals(press)) p = Mappings.Press.LONG;
+        else if ("double".equals(press)) p = Mappings.Press.DOUBLE;
+        String action = in.getStringExtra("add_action");
+        String app = in.getStringExtra("add_app");
+        if (action != null) {
+            Mappings.put(this, addKey, p, MappingAction.parse(action));
+            Log.d(TAG, "intent edit: add key=" + addKey + " press=" + p + " action=" + action);
+        } else if (app != null) {
+            Mappings.put(this, addKey, p, MappingAction.app(app));
+            Log.d(TAG, "intent edit: add key=" + addKey + " press=" + p + " app=" + app);
         }
     }
 
@@ -152,6 +176,12 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refresh();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (httpServer != null) httpServer.stop();
+        super.onDestroy();
     }
 
     private LinearLayout.LayoutParams margin() {
@@ -162,27 +192,68 @@ public final class MainActivity extends Activity {
         return lp;
     }
 
+    /** Каталог вариантов назначения: «—», все Action, все launchable-приложения. */
+    private List<MappingAction> catalog() {
+        if (catalog != null) return catalog;
+        List<MappingAction> out = new ArrayList<>();
+        out.add(MappingAction.of(Action.NONE));
+        for (Action a : Action.values()) out.add(MappingAction.of(a));
+        for (android.content.pm.ResolveInfo ri : AppLauncher.launchable(this)) {
+            out.add(MappingAction.app(ri.activityInfo.packageName));
+        }
+        catalog = out;
+        return out;
+    }
+
     private String keyButtonText() {
         return getString(R.string.editor_key_from) + " " + keyLabel(SOURCE_KEYCODES[keyIndex]);
     }
 
-    private String actionButtonText() {
-        return getString(R.string.editor_action_to) + " " + Action.values()[actionIndex].title();
+    private String kindButtonText(int kindIdx, String kindTitle) {
+        int sel = kindSel[kindIdx];
+        return kindTitle + " " + (sel == 0 ? "—" : catalog().get(sel).title(this));
     }
 
     private void refreshEditor() {
         keyButton.setText(keyButtonText());
-        actionButton.setText(actionButtonText());
+        String[] kindTitles = {
+                getString(R.string.kind_click),
+                getString(R.string.kind_long),
+                getString(R.string.kind_double),
+        };
+        for (int i = 0; i < kindButtons.length; i++) {
+            kindButtons[i].setText(kindButtonText(i, kindTitles[i]));
+        }
+    }
+
+    private void refreshHttpButton() {
+        boolean on = httpServer != null && httpServer.isRunning();
+        httpButton.setText(getString(on ? R.string.http_on : R.string.http_off) + " (7878)");
+    }
+
+    private void toggleHttp() {
+        if (httpServer == null) httpServer = new HttpApiServer(this);
+        try {
+            if (httpServer.isRunning()) {
+                httpServer.stop();
+            } else {
+                httpServer.start(HttpApiServer.DEFAULT_PORT);
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "http toggle failed: " + e.getMessage());
+        }
+        refreshHttpButton();
     }
 
     private void refresh() {
         refreshEditor();
+        refreshHttpButton();
         status.setText(RemapService.isRunning()
                 ? R.string.service_status_on
                 : R.string.service_status_off);
 
         mappingsBox.removeAllViews();
-        TreeMap<Integer, Action> all = Mappings.all(this);
+        TreeMap<Integer, Mappings.Presses> all = Mappings.all(this);
         if (all.isEmpty()) {
             TextView empty = new TextView(this);
             empty.setGravity(Gravity.CENTER);
@@ -190,24 +261,48 @@ public final class MainActivity extends Activity {
             mappingsBox.addView(empty, margin());
             return;
         }
-        for (Map.Entry<Integer, Action> e : all.entrySet()) {
+        for (Map.Entry<Integer, Mappings.Presses> e : all.entrySet()) {
             TextView row = new TextView(this);
-            row.setTextSize(16);
+            row.setTextSize(15);
             row.setPadding(0, (int) (getResources().getDisplayMetrics().density * 8), 0, 0);
-            row.setText(keyLabel(e.getKey()) + "  →  " + e.getValue().title());
+            row.setText(pressesSummary(e.getKey(), e.getValue()));
             row.setOnClickListener(v -> {
-                Mappings.remove(this, e.getKey());
+                Mappings.removeAll(this, e.getKey());
                 refresh();
             });
             mappingsBox.addView(row, margin());
         }
     }
 
+    private String pressesSummary(int keyCode, Mappings.Presses ps) {
+        StringBuilder sb = new StringBuilder(keyLabel(keyCode));
+        if (ps.click != null) sb.append("\n  короткое → ").append(ps.click.title(this));
+        if (ps.longPress != null) sb.append("\n  долгое → ").append(ps.longPress.title(this));
+        if (ps.doublePress != null) sb.append("\n  двойное → ").append(ps.doublePress.title(this));
+        return sb.toString();
+    }
+
+    /** ДОБАВИТЬ: каждый выбранный вид нажатия пишет своё назначение. */
     private void addMapping() {
-        Mappings.put(this, SOURCE_KEYCODES[keyIndex], Action.values()[actionIndex]);
-        keyIndex = 0;
-        actionIndex = 0;
-        refresh();
+        int key = SOURCE_KEYCODES[keyIndex];
+        boolean any = false;
+        if (kindSel[0] > 0) {
+            Mappings.put(this, key, Mappings.Press.CLICK, catalog().get(kindSel[0]));
+            any = true;
+        }
+        if (kindSel[1] > 0) {
+            Mappings.put(this, key, Mappings.Press.LONG, catalog().get(kindSel[1]));
+            any = true;
+        }
+        if (kindSel[2] > 0) {
+            Mappings.put(this, key, Mappings.Press.DOUBLE, catalog().get(kindSel[2]));
+            any = true;
+        }
+        if (any) {
+            keyIndex = 0;
+            java.util.Arrays.fill(kindSel, 0);
+            refresh();
+        }
     }
 
     private static String keyLabel(int keyCode) {

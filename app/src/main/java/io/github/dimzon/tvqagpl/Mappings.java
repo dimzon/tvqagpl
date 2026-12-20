@@ -22,10 +22,17 @@ import android.content.SharedPreferences;
 import java.util.Map;
 import java.util.TreeMap;
 
-/** Хранилище назначений «код кнопки → действие» в SharedPreferences. */
+/**
+ * Хранилище назначений «код кнопки → действие» в SharedPreferences.
+ * На одну кнопку до трёх действий по виду нажатия: короткое, долгое, двойное.
+ * Спека действия — имя Action или «APP:<package>» (см. MappingAction).
+ */
 public final class Mappings {
     private static final String PREFS = "mappings";
     private static final String PREFIX = "key:";
+
+    /** Вид нажатия. */
+    public enum Press { CLICK, LONG, DOUBLE }
 
     private Mappings() {
     }
@@ -34,33 +41,89 @@ public final class Mappings {
         return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    /** Действие, назначенное кнопке; null — назначения нет. */
-    public static Action get(Context c, int keyCode) {
-        String name = prefs(c).getString(PREFIX + keyCode, null);
-        return name == null ? null : Action.parse(name);
+    private static String key(int keyCode, Press press) {
+        String kind;
+        switch (press) {
+            case LONG: kind = "long"; break;
+            case DOUBLE: kind = "double"; break;
+            default: kind = "click"; break;
+        }
+        return PREFIX + keyCode + ":" + kind;
     }
 
-    /** Сохраняет назначение (перезаписывает существующее). */
-    public static void put(Context c, int keyCode, Action action) {
-        prefs(c).edit().putString(PREFIX + keyCode, action.name()).apply();
+    /** Действие, назначенное кнопке на этот вид нажатия; null — не назначено. */
+    public static MappingAction get(Context c, int keyCode, Press press) {
+        String spec = prefs(c).getString(key(keyCode, press), null);
+        return spec == null ? null : MappingAction.parse(spec);
     }
 
-    /** Снимает назначение кнопки. */
-    public static void remove(Context c, int keyCode) {
-        prefs(c).edit().remove(PREFIX + keyCode).apply();
+    /** Есть ли хоть какое-то назначение на кнопку. */
+    public static boolean any(Context c, int keyCode) {
+        SharedPreferences p = prefs(c);
+        return p.contains(key(keyCode, Press.CLICK))
+                || p.contains(key(keyCode, Press.LONG))
+                || p.contains(key(keyCode, Press.DOUBLE));
     }
 
-    /** Все назначения, отсортированные по коду кнопки. */
-    public static TreeMap<Integer, Action> all(Context c) {
-        TreeMap<Integer, Action> out = new TreeMap<>();
-        for (Map.Entry<String, ?> e : prefs(c).getAll().entrySet()) {
-            if (!e.getKey().startsWith(PREFIX)) continue;
+    /** Сохраняет назначение на вид нажатия (перезаписывает существующее). */
+    public static void put(Context c, int keyCode, Press press, MappingAction action) {
+        prefs(c).edit().putString(key(keyCode, press), action.spec()).apply();
+    }
+
+    /** Снимает один вид нажатия. */
+    public static void remove(Context c, int keyCode, Press press) {
+        prefs(c).edit().remove(key(keyCode, press)).apply();
+    }
+
+    /** Снимает все виды нажатий кнопки. */
+    public static void removeAll(Context c, int keyCode) {
+        prefs(c).edit()
+                .remove(key(keyCode, Press.CLICK))
+                .remove(key(keyCode, Press.LONG))
+                .remove(key(keyCode, Press.DOUBLE))
+                .apply();
+    }
+
+    /** Все кнопки с назначениями, отсортированные по коду. */
+    public static TreeMap<Integer, Presses> all(Context c) {
+        TreeMap<Integer, Presses> out = new TreeMap<>();
+        SharedPreferences p = prefs(c);
+        for (Map.Entry<String, ?> e : p.getAll().entrySet()) {
+            String k = e.getKey();
+            // Формат "key:<код>:<вид>"; битые/чужие записи пропускаем.
+            if (!k.startsWith(PREFIX) || k.length() <= PREFIX.length()) continue;
+            int colon = k.lastIndexOf(':');
+            if (colon <= PREFIX.length()) continue;
+            int keyCode;
+            Press press;
             try {
-                out.put(Integer.parseInt(e.getKey().substring(PREFIX.length())), Action.parse(String.valueOf(e.getValue())));
+                keyCode = Integer.parseInt(k.substring(PREFIX.length(), colon));
+                String kind = k.substring(colon + 1);
+                press = "long".equals(kind) ? Press.LONG
+                        : "double".equals(kind) ? Press.DOUBLE : Press.CLICK;
             } catch (NumberFormatException ignored) {
-                // Чужая/битая запись — пропускаем, не валим приложение.
+                continue;
             }
+            Presses ps = out.get(keyCode);
+            if (ps == null) {
+                ps = new Presses();
+                out.put(keyCode, ps);
+            }
+            ps.set(press, MappingAction.parse(String.valueOf(e.getValue())));
         }
         return out;
+    }
+
+    /** Назначения одной кнопки по видам нажатия (null — не задано). */
+    public static final class Presses {
+        public MappingAction click;
+        public MappingAction longPress;
+        public MappingAction doublePress;
+
+        public void set(Press press, MappingAction a) {
+            if (press == Press.CLICK) click = a;
+            else if (press == Press.LONG) longPress = a;
+            else doublePress = a;
+        }
     }
 }

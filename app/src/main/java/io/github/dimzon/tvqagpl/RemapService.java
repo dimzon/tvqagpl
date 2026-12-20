@@ -17,7 +17,12 @@
 package io.github.dimzon.tvqagpl;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.Context;
 import android.graphics.PixelFormat;
+import android.media.AudioManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -31,7 +36,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Служба спецвозможностей: перехватывает кнопки пульта (flagRequestFilterKeyEvents)
@@ -51,6 +58,25 @@ public final class RemapService extends AccessibilityService {
     private final List<Button> panelButtons = new ArrayList<>();
     private int panelFocus;
 
+    /** Машина нажатий: по коду кнопки — текущее состояние и таймеры. */
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Map<Integer, PressState> presses = new HashMap<>();
+
+    /** Порог удержания (мс) для «долгого» нажатия. */
+    private static final long LONG_MS = 500;
+    /** Окно (мс) ожидания второго нажатия для «двойного». */
+    private static final long DOUBLE_MS = 300;
+
+    /** Состояние машины нажатий одной кнопки. */
+    private static final class PressState {
+        Mappings.Presses actions;
+        boolean longFired;          // долгое уже выполнилось при удержании
+        boolean clickPending;       // короткое отложено в ожидании двойного
+        boolean doubleArmed;        // прошло короткое, ждём второе для двойного
+        boolean doubleFired;        // двойное уже выполнилось
+        Runnable timer;             // активный таймер (долгое/короткое-после-окна)
+    }
+
     @Override
     protected void onServiceConnected() {
         instance = this;
@@ -60,6 +86,8 @@ public final class RemapService extends AccessibilityService {
     @Override
     public void onDestroy() {
         hidePanel();
+        handler.removeCallbacksAndMessages(null);
+        presses.clear();
         instance = null;
         super.onDestroy();
     }
@@ -69,43 +97,226 @@ public final class RemapService extends AccessibilityService {
         return instance != null;
     }
 
+    /**
+     * Исполнение Android-кода клавиши без инжекта: медиа и громкость — через
+     * AudioManager, глобальные действия — через performGlobalAction.
+     * false — для этого кода у нас нет беспривилегированного исполнения.
+     */
+    public static boolean performKeycode(Context c, int code) {
+        AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+        switch (code) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                return dispatchMedia(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+                return dispatchMedia(am, KeyEvent.KEYCODE_MEDIA_PLAY);
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                return dispatchMedia(am, KeyEvent.KEYCODE_MEDIA_PAUSE);
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+                return dispatchMedia(am, KeyEvent.KEYCODE_MEDIA_NEXT);
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                return dispatchMedia(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+            case KeyEvent.KEYCODE_MEDIA_STOP:
+                return dispatchMedia(am, KeyEvent.KEYCODE_MEDIA_STOP);
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                return dispatchMedia(am, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD);
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+                return dispatchMedia(am, KeyEvent.KEYCODE_MEDIA_REWIND);
+            case KeyEvent.KEYCODE_VOLUME_UP:
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0);
+                return true;
+            case KeyEvent.KEYCODE_VOLUME_DOWN:
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0);
+                return true;
+            case KeyEvent.KEYCODE_VOLUME_MUTE:
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0);
+                return true;
+            default:
+                return globalAction(code);
+        }
+    }
+
+    private static boolean dispatchMedia(AudioManager am, int code) {
+        long now = SystemClock.uptimeMillis();
+        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0));
+        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0));
+        return true;
+    }
+
+    /** Часть кодов клавиш исполняется глобальными действиями службы. */
+    private static boolean globalAction(int code) {
+        AccessibilityService svc = instance;
+        if (svc == null) return false;
+        Integer action;
+        switch (code) {
+            case KeyEvent.KEYCODE_BACK:
+                action = AccessibilityService.GLOBAL_ACTION_BACK;
+                break;
+            case KeyEvent.KEYCODE_HOME:
+                action = AccessibilityService.GLOBAL_ACTION_HOME;
+                break;
+            case KeyEvent.KEYCODE_APP_SWITCH:
+                action = AccessibilityService.GLOBAL_ACTION_RECENTS;
+                break;
+            case 186: /* KEYCODE_NOTIFICATIONS */
+                action = AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS;
+                break;
+            default:
+                return false;
+        }
+        return svc.performGlobalAction(action);
+    }
+
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
-        if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
         int code = event.getKeyCode();
 
         // Панель открыта: навигацию и ОК ведём сами (не зависим от фокуса окна и kl бокса).
         if (panelView != null) {
-            switch (code) {
-                case KeyEvent.KEYCODE_BACK:
-                    hidePanel();
-                    return true;
-                case KeyEvent.KEYCODE_DPAD_RIGHT:
-                    movePanelFocus(1);
-                    return true;
-                case KeyEvent.KEYCODE_DPAD_LEFT:
-                    movePanelFocus(-1);
-                    return true;
-                case KeyEvent.KEYCODE_DPAD_DOWN:
-                    movePanelFocus(4);
-                    return true;
-                case KeyEvent.KEYCODE_DPAD_UP:
-                    movePanelFocus(-4);
-                    return true;
-                case KeyEvent.KEYCODE_DPAD_CENTER:
-                case KeyEvent.KEYCODE_ENTER:
-                case KeyEvent.KEYCODE_SPACE:
-                    activatePanelTile();
-                    return true;
-                default:
-                    break;
+            if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                switch (code) {
+                    case KeyEvent.KEYCODE_BACK:
+                        hidePanel();
+                        return true;
+                    case KeyEvent.KEYCODE_DPAD_RIGHT:
+                        movePanelFocus(1);
+                        return true;
+                    case KeyEvent.KEYCODE_DPAD_LEFT:
+                        movePanelFocus(-1);
+                        return true;
+                    case KeyEvent.KEYCODE_DPAD_DOWN:
+                        movePanelFocus(4);
+                        return true;
+                    case KeyEvent.KEYCODE_DPAD_UP:
+                        movePanelFocus(-4);
+                        return true;
+                    case KeyEvent.KEYCODE_DPAD_CENTER:
+                    case KeyEvent.KEYCODE_ENTER:
+                    case KeyEvent.KEYCODE_SPACE:
+                        activatePanelTile();
+                        return true;
+                    default:
+                        break;
+                }
             }
+            return false;
         }
 
-        Action action = Mappings.get(this, code);
-        if (action == null) return false;
-        action.apply(this);
-        return true;
+        // Машина нажатий: короткое / долгое / двойное по назначениям кнопки.
+        if (handleMappedKey(code, event)) return true;
+        return false;
+    }
+
+    /** Машина нажатий; true — кнопка имеет назначения и событие поглощено. */
+    private boolean handleMappedKey(int code, KeyEvent event) {
+        PressState st = presses.get(code);
+        Mappings.Presses acts = st != null ? st.actions : null;
+        if (acts == null) {
+            acts = new Mappings.Presses();
+            acts.click = Mappings.get(this, code, Mappings.Press.CLICK);
+            acts.longPress = Mappings.get(this, code, Mappings.Press.LONG);
+            acts.doublePress = Mappings.get(this, code, Mappings.Press.DOUBLE);
+            if (acts.click == null && acts.longPress == null && acts.doublePress == null) {
+                return false; // кнопка без назначений — проходит в систему
+            }
+            st = new PressState();
+            st.actions = acts;
+            presses.put(code, st);
+        }
+
+        switch (event.getAction()) {
+            case KeyEvent.ACTION_DOWN:
+                if (event.getRepeatCount() > 0) {
+                    // Авторепит ключа: при удержании «долгого» повторяем долгое,
+                    // для чисто короткого репит выполняет короткое.
+                    if (st.longFired && acts.longPress != null) acts.longPress.perform(this);
+                    else if (acts.longPress == null && acts.click != null && !st.clickPending)
+                        acts.click.perform(this);
+                    return true;
+                }
+                onMappedDown(code, st);
+                return true;
+            case KeyEvent.ACTION_UP:
+                onMappedUp(code, st);
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    /** DOWN назначенной кнопки: планирование долгого/двойного. */
+    private void onMappedDown(int code, PressState st) {
+        Mappings.Presses acts = st.actions;
+        if (st.doubleArmed && acts.doublePress != null) {
+            // Второе нажатие в окне двойного: отложенное короткое отменяем,
+            // двойное выполним на UP этой кнопки.
+            cancelTimer(st);
+            st.clickPending = false;
+            return;
+        }
+        st.longFired = false;
+        if (acts.longPress != null) {
+            Runnable longFire = () -> {
+                st.longFired = true;
+                acts.longPress.perform(this);
+            };
+            st.timer = longFire;
+            handler.postDelayed(longFire, LONG_MS);
+        } else if (acts.click != null && acts.doublePress != null) {
+            st.clickPending = true;
+        }
+    }
+
+    /** UP назначенной кнопки: короткое/двойное по собранному состоянию. */
+    private void onMappedUp(int code, PressState st) {
+        Mappings.Presses acts = st.actions;
+        if (st.longFired || st.doubleFired) {
+            resetPress(code, st);
+            return;
+        }
+        cancelTimer(st);
+        if (st.doubleArmed) {
+            // Второе короткое завершилось: выполняем двойное.
+            st.doubleArmed = false;
+            acts.doublePress.perform(this);
+            resetPress(code, st);
+            return;
+        }
+        if (st.clickPending) {
+            // Короткое отложено в ожидании двойного: ждём окно.
+            Runnable clickFire = () -> {
+                if (st.clickPending && acts.click != null) acts.click.perform(this);
+                resetPress(code, st);
+            };
+            st.timer = clickFire;
+            handler.postDelayed(clickFire, DOUBLE_MS);
+            return;
+        }
+        if (acts.doublePress != null && acts.click != null) {
+            // Первое короткое из возможного двойного: откладываем на окно.
+            st.clickPending = true;
+            st.doubleArmed = true;
+            Runnable clickFire = () -> {
+                if (st.clickPending && acts.click != null) acts.click.perform(this);
+                resetPress(code, st);
+            };
+            st.timer = clickFire;
+            handler.postDelayed(clickFire, DOUBLE_MS);
+            return;
+        }
+        if (acts.click != null) acts.click.perform(this);
+        resetPress(code, st);
+    }
+
+    private void cancelTimer(PressState st) {
+        if (st.timer != null) {
+            handler.removeCallbacks(st.timer);
+            st.timer = null;
+        }
+    }
+
+    private void resetPress(int code, PressState st) {
+        cancelTimer(st);
+        presses.remove(code);
     }
 
     @Override
