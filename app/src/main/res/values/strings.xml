@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">tvQaGPL</string>
+    <string name="service_description">Перехватывает кнопки пульта и выполняет назначенные действия (глобальные, медиа, громкость).</string>
+    <string name="service_status_on">Служба перехвата: включена</string>
+    <string name="service_status_off">Служба перехвата: выключена</string>
+    <string name="open_accessibility_settings">Настройки спец. возможностей</string>
+    <string name="add_mapping">Добавить</string>
+    <string name="remove_mapping">Удалить выбранное</string>
+    <string name="editor_key_from">Кнопка</string>
+    <string name="editor_action_to">Действие</string>
+    <string name="mappings_title">Назначения</string>
+</resources>

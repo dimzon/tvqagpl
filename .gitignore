@@ -1,0 +1,11 @@
+# Локальная конфигурация
+/local.properties
+/.idea/
+*.iml
+/.gradle/
+
+# Артефакты сборки
+/build/
+/app/build/
+*.apk
+!gradle/wrapper/gradle-wrapper.jar

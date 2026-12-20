@@ -1,0 +1,120 @@
+/* tvQaGPL — свободный ремаппер кнопок пульта для Android TV.
+ * Copyright (C) 2026 Dmitry Alexandrov
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+package io.github.dimzon.tvqagpl;
+
+import android.accessibilityservice.AccessibilityService;
+import android.content.Context;
+import android.media.AudioManager;
+import android.os.SystemClock;
+import android.view.KeyEvent;
+
+/** Каталог действий, в которые превращается перехваченное нажатие кнопки пульта. */
+public enum Action {
+    NONE("Ничего (поглотить кнопку)"),
+    GLOBAL_BACK("Назад"),
+    GLOBAL_HOME("Домой"),
+    GLOBAL_RECENTS("Недавние приложения"),
+    GLOBAL_NOTIFICATIONS("Шторка уведомлений"),
+    GLOBAL_QUICK_SETTINGS("Быстрые настройки"),
+    MEDIA_PLAY_PAUSE("Медиа: play/pause"),
+    MEDIA_NEXT("Медиа: следующий трек"),
+    MEDIA_PREV("Медиа: предыдущий трек"),
+    VOLUME_UP("Громкость: выше"),
+    VOLUME_DOWN("Громкость: ниже");
+
+    private final String title;
+
+    Action(String title) {
+        this.title = title;
+    }
+
+    /** Человекочитаемое название для редактора назначений. */
+    public String title() {
+        return title;
+    }
+
+    /** Выполняет действие силами службы спецвозможностей (дополнительных разрешений не нужно). */
+    public void apply(AccessibilityService svc) {
+        AudioManager am = (AudioManager) svc.getSystemService(Context.AUDIO_SERVICE);
+        switch (this) {
+            case GLOBAL_BACK:
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+                break;
+            case GLOBAL_HOME:
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
+                break;
+            case GLOBAL_RECENTS:
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS);
+                break;
+            case GLOBAL_NOTIFICATIONS:
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
+                break;
+            case GLOBAL_QUICK_SETTINGS:
+                svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS);
+                break;
+            case MEDIA_PLAY_PAUSE:
+                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+                break;
+            case MEDIA_NEXT:
+                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_NEXT);
+                break;
+            case MEDIA_PREV:
+                dispatchMediaKey(am, KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+                break;
+            case VOLUME_UP:
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0);
+                break;
+            case VOLUME_DOWN:
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0);
+                break;
+            case NONE:
+                break;
+        }
+    }
+
+    private static void dispatchMediaKey(AudioManager am, int keyCode) {
+        long now = SystemClock.uptimeMillis();
+        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+    }
+
+    /** Название действия по сохранённому имени; неизвестное имя читается как NONE. */
+    public static Action parse(String name) {
+        if (name == null) return NONE;
+        try {
+            return valueOf(name);
+        } catch (IllegalArgumentException e) {
+            return NONE;
+        }
+    }
+
+    /** Все названия действий (для Spinner редактора). */
+    public static String[] names() {
+        Action[] values = values();
+        String[] names = new String[values.length];
+        for (int i = 0; i < values.length; i++) names[i] = values[i].name();
+        return names;
+    }
+
+    /** Все человекочитаемые названия (для Spinner редактора). */
+    public static String[] titles() {
+        Action[] values = values();
+        String[] titles = new String[values.length];
+        for (int i = 0; i < values.length; i++) titles[i] = values[i].title;
+        return titles;
+    }
+}
