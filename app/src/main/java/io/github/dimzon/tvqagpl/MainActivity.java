@@ -55,10 +55,20 @@ public final class MainActivity extends Activity {
     private LinearLayout mappingsBox;
     private TextView status;
     private Button httpButton;
+    private Button imeButton;
     private Button sleepButton;
     private int sleepIndex;
-    private HttpApiServer httpServer;
     private static final int[] SLEEP_MINUTES = {0, 1, 5, 15, 30, 60};
+
+    /** Служба и сервер поднимаются асинхронно — статусы обновляются раз в секунду. */
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable uiTick = new Runnable() {
+        @Override
+        public void run() {
+            refreshStatus();
+            ui.postDelayed(this, 1000);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -74,6 +84,13 @@ public final class MainActivity extends Activity {
         status.setTextSize(18);
         root.addView(status);
 
+        // Поле для живой проверки IME-моста (/text с юникодом) по adb.
+        android.widget.EditText imeProbe = new android.widget.EditText(this);
+        imeProbe.setHint(R.string.ime_probe_hint);
+        imeProbe.setFocusableInTouchMode(true);
+        imeProbe.requestFocus();
+        root.addView(imeProbe, margin());
+
         Button accessibility = new Button(this);
         accessibility.setText(R.string.open_accessibility_settings);
         accessibility.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
@@ -83,6 +100,11 @@ public final class MainActivity extends Activity {
         httpButton.setAllCaps(false);
         httpButton.setOnClickListener(v -> toggleHttp());
         root.addView(httpButton, margin());
+
+        imeButton = new Button(this);
+        imeButton.setAllCaps(false);
+        imeButton.setOnClickListener(v -> toggleIme());
+        root.addView(imeButton, margin());
 
         sleepButton = new Button(this);
         sleepButton.setAllCaps(false);
@@ -173,12 +195,13 @@ public final class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refresh();
+        ui.post(uiTick);
     }
 
     @Override
-    protected void onDestroy() {
-        if (httpServer != null) httpServer.stop();
-        super.onDestroy();
+    protected void onPause() {
+        ui.removeCallbacks(uiTick);
+        super.onPause();
     }
 
     private LinearLayout.LayoutParams margin() {
@@ -229,19 +252,19 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshHttpButton() {
-        boolean on = httpServer != null && httpServer.isRunning();
+        boolean on = HttpApiServer.shared(this).isRunning();
         httpButton.setText(getString(on ? R.string.http_on : R.string.http_off) + " (7878)");
     }
 
     private void toggleHttp() {
-        if (httpServer == null) httpServer = HttpApiServer.shared(this);
+        HttpApiServer server = HttpApiServer.shared(this);
         try {
-            if (httpServer.isRunning()) {
-                httpServer.stop();
+            if (server.isRunning()) {
+                server.stop();
                 getSharedPreferences("settings", MODE_PRIVATE).edit()
                         .putBoolean("http_enabled", false).apply();
             } else {
-                httpServer.start(HttpApiServer.DEFAULT_PORT);
+                server.start(HttpApiServer.DEFAULT_PORT);
                 getSharedPreferences("settings", MODE_PRIVATE).edit()
                         .putBoolean("http_enabled", true).apply();
             }
@@ -251,13 +274,43 @@ public final class MainActivity extends Activity {
         refreshHttpButton();
     }
 
-    private void refresh() {
-        refreshEditor();
+    private void refreshImeButton() {
+        int state = ImeBridgeService.isCurrent(this) ? R.string.ime_state_current
+                : ImeBridgeService.isEnabled(this) ? R.string.ime_state_enabled
+                : R.string.ime_state_off;
+        imeButton.setText(getString(R.string.ime_bridge, getString(state)));
+    }
+
+    /**
+     * С root мост выбирается методом ввода напрямую (туда-обратно), без root —
+     * открываем системные настройки методов ввода.
+     */
+    private void toggleIme() {
+        if (Shell.available(this)) {
+            if (ImeBridgeService.isCurrent(this)) ImeBridgeService.release(this);
+            else ImeBridgeService.select(this);
+        } else {
+            // Экран методов ввода есть не во всех ТВ-прошивках — тогда общие настройки.
+            Intent ime = new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS);
+            startActivity(ime.resolveActivity(getPackageManager()) != null ? ime
+                    : new Intent(Settings.ACTION_SETTINGS));
+        }
+        refreshImeButton();
+    }
+
+    /** Статусы без перестройки списка назначений. */
+    private void refreshStatus() {
         refreshHttpButton();
-        sleepButton.setText(sleepButtonText());
+        refreshImeButton();
         status.setText(RemapService.isRunning()
                 ? R.string.service_status_on
                 : R.string.service_status_off);
+    }
+
+    private void refresh() {
+        refreshEditor();
+        refreshStatus();
+        sleepButton.setText(sleepButtonText());
 
         mappingsBox.removeAllViews();
         TreeMap<Integer, Mappings.Presses> all = Mappings.all(this);

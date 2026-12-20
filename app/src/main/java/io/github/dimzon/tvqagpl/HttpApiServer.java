@@ -41,9 +41,15 @@ import java.util.concurrent.Executors;
  * Встроенный HTTP API-сервер (порт по умолчанию 7878): минимальный HTTP/1.1
  * на ServerSocket, поток на соединение. Эндпоинты:
  *   GET /api/app-info                      — инфо о приложении и назначениях
- *   GET /keyevent?keycode=N[&action=0|1]   — инжект клавиши (su input keyevent)
+ *   GET /keyevent?keycode=N[&via=ime]      — инжект клавиши (su input keyevent; без root — IME-мост)
  *   GET /swipe?x=&y=&x2=&y2=&dur=          — инжект свайпа (su input swipe)
  *   GET /task?screenState=0|1|2            — экран выкл/вкл/переключить (su)
+ *   GET /text?text=…                       — ввод в сфокусированное поле: IME-мост
+ *                                            (юникод; на root-боксах переключает метод
+ *                                            ввода на лету), без него su input text (ASCII)
+ *   GET /api/ime-info                       — состояние IME-моста
+ *   GET /api/ime/set?current=1|0            — сделать мост текущим методом ввода / вернуть прежний (su)
+ *   GET /screenshot                         — PNG экрана (su screencap)
  * Ответы text/plain или application/json; ошибки — {"error":"..."}.
  * Аутентификации нет: включать только в доверенной сети (как legacy у tvQA).
  */
@@ -199,6 +205,10 @@ public final class HttpApiServer {
                 return task(q);
             case "/text":
                 return text(q);
+            case "/api/ime-info":
+                return imeInfo();
+            case "/api/ime/set":
+                return imeSet(q);
             case "/screenshot":
                 return screenshot();
             default:
@@ -472,20 +482,38 @@ public final class HttpApiServer {
         return new Response(200, "application/json", arr.toString());
     }
 
+    /**
+     * /keyevent?keycode=N[&via=ime] — клавиша: глобальные/медиа/громкость — службой,
+     * иначе su input keyevent; без root — IME-мост (работает только при фокусе
+     * в поле ввода). via=ime — только мост, без инжекта в систему.
+     */
     private Response keyevent(Map<String, String> q) {
         String codeStr = q.get("keycode");
         int keycode;
         try {
             keycode = Integer.parseInt(codeStr == null ? "" : codeStr.trim());
         } catch (NumberFormatException e) {
-            return new Response(400, "application/json", "{\"error\":\"bad_keycode\"}");
+            return err(400, "bad_keycode");
         }
-        // Сначала пробуем возможности службы (глобальные/медиа/громкость),
-        // для прочих кодов — su input keyevent.
-        if (RemapService.isRunning() && RemapService.performKeycode(context, keycode)) {
+        boolean forceIme = "ime".equals(q.get("via"));
+        if (!forceIme && RemapService.isRunning() && RemapService.performKeycode(context, keycode)) {
             return new Response(200, "text/plain", "ok");
         }
-        return shellInject("input keyevent " + keycode, "keyevent");
+        if (!forceIme) {
+            Response r = shellInject("input keyevent " + keycode, "keyevent");
+            if (r.status == 503 && ImeBridgeService.sendKey(keycode) == ImeBridgeService.Outcome.SENT) {
+                return new Response(200, "text/plain", "ok");
+            }
+            return r;
+        }
+        switch (ImeBridgeService.sendKey(keycode)) {
+            case SENT:
+                return new Response(200, "text/plain", "ok");
+            case NO_FOCUS:
+                return err(409, "no_focus");
+            default:
+                return err(503, "ime_not_enabled");
+        }
     }
 
     private Response task(Map<String, String> q) {
@@ -508,14 +536,64 @@ public final class HttpApiServer {
                 + " " + num(q, "y2") + " " + num(q, "dur");
     }
 
-    /** /text?text=… — ввод в сфокусированное поле (su input text). */
+    /**
+     * /text?text=… — ввод в сфокусированное поле. IME-мост (полный юникод; на
+     * root-боксах при необходимости сам становится текущим методом ввода и
+     * возвращается обратно), без него — su input text (только ASCII).
+     * 409 no_focus — мост активен, но поле ввода не в фокусе.
+     */
     private Response text(Map<String, String> q) {
         String t = q.get("text");
         if (t == null || t.isEmpty()) {
-            return new Response(400, "application/json", "{\"error\":\"missing_text\"}");
+            return err(400, "missing_text");
         }
-        if (Shell.inputText(t)) return new Response(200, "text/plain", "ok");
-        return new Response(503, "application/json", "{\"error\":\"no_root\"}");
+        switch (ImeBridgeService.typeText(context, t)) {
+            case SENT:
+                return new Response(200, "text/plain", "ok");
+            case NO_FOCUS:
+                return err(409, "no_focus");
+            default:
+                break;
+        }
+        if (Shell.isAscii(t) && Shell.inputText(t)) {
+            return new Response(200, "text/plain", "ok");
+        }
+        return new Response(503, "application/json",
+                "{\"error\":\"ime_not_enabled\",\"detail\":\""
+                        + (Shell.isAscii(t) ? "no_root" : "unicode_needs_ime") + "\"}");
+    }
+
+    /** Состояние IME-моста: id, текущий метод ввода, можно ли переключать (root). */
+    private Response imeInfo() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("id", ImeBridgeService.id(context));
+            o.put("current", ImeBridgeService.currentId(context));
+            o.put("is_current", ImeBridgeService.isCurrent(context));
+            o.put("enabled", ImeBridgeService.isEnabled(context));
+            o.put("bound", ImeBridgeService.instance != null);
+            o.put("root", Shell.available(context));
+        } catch (Exception ignored) {
+        }
+        return new Response(200, "application/json", o.toString());
+    }
+
+    /** /api/ime/set?current=1 — мост становится текущим методом ввода; 0 — вернуть прежний. */
+    private Response imeSet(Map<String, String> q) {
+        boolean on = "1".equals(q.getOrDefault("current", ""));
+        if (!"0".equals(q.getOrDefault("current", "")) && !on) {
+            return err(400, "bad_current");
+        }
+        if (!Shell.available(context)) {
+            return err(503, "no_root");
+        }
+        return (on ? ImeBridgeService.select(context) : ImeBridgeService.release(context))
+                ? new Response(200, "text/plain", "ok")
+                : err(500, "ime_switch_failed");
+    }
+
+    private static Response err(int status, String code) {
+        return new Response(status, "application/json", "{\"error\":\"" + code + "\"}");
     }
 
     /** /screenshot — PNG текущего экрана в теле ответа (su screencap). */
@@ -559,6 +637,7 @@ public final class HttpApiServer {
             case 400: return "Bad Request";
             case 404: return "Not Found";
             case 405: return "Method Not Allowed";
+            case 409: return "Conflict";
             case 503: return "Service Unavailable";
             default: return "Internal Server Error";
         }

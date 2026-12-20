@@ -14,4 +14,10 @@
     <string name="http_off">HTTP API: выключен</string>
     <string name="mappings_title">Назначения</string>
     <string name="sleep_timer">Сон-таймер</string>
+    <string name="ime_label">tvQaGPL — ввод текста</string>
+    <string name="ime_probe_hint">Проверка ввода: текст шлётся с пульта в это поле</string>
+    <string name="ime_bridge">Клавиатура для ввода текста: %1$s</string>
+    <string name="ime_state_current">текущая</string>
+    <string name="ime_state_enabled">включена, не текущая</string>
+    <string name="ime_state_off">выключена</string>
 </resources>

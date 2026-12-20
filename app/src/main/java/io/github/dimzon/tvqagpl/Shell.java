@@ -87,4 +87,12 @@ public final class Shell {
         String safe = text.replace("'", "'\\''").replace(" ", "%s");
         return su("input text '" + safe + "'");
     }
+
+    /** Только ли ASCII в строке (input text не умеет юникод). */
+    public static boolean isAscii(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) > 127) return false;
+        }
+        return true;
+    }
 }
