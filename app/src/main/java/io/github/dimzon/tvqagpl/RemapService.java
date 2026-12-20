@@ -70,6 +70,11 @@ public final class RemapService extends AccessibilityService {
     /** Читатель сырых evdev-кнопок (su getevent); null — не запущен. */
     private GeteventReader geReader;
 
+    /** Корневой view оверлея часов; null — закрыты. */
+    private View clockView;
+    /** Тиковый колбэк обновления времени. */
+    private Runnable clockTicker;
+
     /** Машина нажатий: по коду кнопки — текущее состояние и таймеры. */
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<Integer, PressState> presses = new HashMap<>();
@@ -78,6 +83,7 @@ public final class RemapService extends AccessibilityService {
     /** Состояние машины нажатий одной кнопки. */
     private static final class PressState {
         Mappings.Presses actions;
+        boolean downSeen;           // DOWN проходил через машину (без него UP — не нажатие)
         boolean longFired;          // долгое уже выполнилось при удержании
         boolean clickPending;       // короткое отложено в ожидании двойного
         boolean doubleArmed;        // прошло короткое, ждём второе для двойного
@@ -104,6 +110,7 @@ public final class RemapService extends AccessibilityService {
     public void onDestroy() {
         stopGetevent();
         hidePanel();
+        hideClock();
         handler.removeCallbacksAndMessages(null);
         presses.clear();
         instance = null;
@@ -241,6 +248,12 @@ public final class RemapService extends AccessibilityService {
     protected boolean onKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
 
+        // Часы открыты: любая кнопка закрывает (экранное время без управления).
+        if (clockView != null) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) hideClock();
+            return true;
+        }
+
         // Панель открыта: навигацию и ОК ведём сами (не зависим от фокуса окна и kl бокса).
         if (panelView != null) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
@@ -304,9 +317,16 @@ public final class RemapService extends AccessibilityService {
                         acts.click.perform(this);
                     return true;
                 }
+                st.downSeen = true;
                 onMappedDown(code, st);
                 return true;
             case KeyEvent.ACTION_UP:
+                // UP без виденного машиной DOWN (кнопку съел оверлей) — не нажатие.
+                if (st.timer == null && !st.longFired && !st.clickPending && !st.doubleArmed
+                        && !st.downSeen) {
+                    resetPress(code, st);
+                    return true;
+                }
                 onMappedUp(code, st);
                 return true;
             default:
@@ -400,9 +420,69 @@ public final class RemapService extends AccessibilityService {
         // Прерываний фидбэка нет: фидбэк не используется.
     }
 
-    /** Открывает панель, если закрыта; закрывает, если открыта. */
+    /** Открывает панель, если закрыта; закрывает, если открыта (главный поток). */
     public void togglePanel() {
-        if (panelView == null) showPanel(); else hidePanel();
+        handler.post(() -> {
+            if (panelView == null) showPanel(); else hidePanel();
+        });
+    }
+
+    /** Часы: показать/скрыть (главный поток — WindowManager требует Looper). */
+    public void toggleClock() {
+        handler.post(() -> {
+            if (clockView == null) showClock(); else hideClock();
+        });
+    }
+
+    /**
+     * Оверлей часов: полноэкранный TYPE_ACCESSIBILITY_OVERLAY, крупное время
+     * по центру, тик раз в секунду. Любая кнопка закрывает (см. onKeyEvent).
+     */
+    private void showClock() {
+        if (clockView != null) return;
+        TextView time = new TextView(this);
+        time.setTextSize(120);
+        time.setTextColor(0xFFEDE9F7);
+        time.setGravity(android.view.Gravity.CENTER);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(0xE6100C1A);
+        root.setGravity(android.view.Gravity.CENTER);
+        root.addView(time);
+
+        WindowManager wm = getSystemService(WindowManager.class);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.CENTER;
+        wm.addView(root, lp);
+        clockView = root;
+
+        java.text.DateFormat df =
+                new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault());
+        clockTicker = () -> {
+            time.setText(df.format(new java.util.Date()));
+            handler.postDelayed(clockTicker, 1000);
+        };
+        clockTicker.run();
+        Log.d(TAG, "clock shown");
+    }
+
+    private void hideClock() {
+        if (clockView == null) return;
+        if (clockTicker != null) handler.removeCallbacks(clockTicker);
+        clockTicker = null;
+        WindowManager wm = getSystemService(WindowManager.class);
+        try {
+            wm.removeView(clockView);
+        } catch (Exception ignored) {
+        }
+        clockView = null;
+        Log.d(TAG, "clock hidden");
     }
 
     /**

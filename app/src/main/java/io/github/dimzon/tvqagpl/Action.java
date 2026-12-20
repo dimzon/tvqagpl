@@ -38,6 +38,7 @@ public enum Action {
     VOLUME_UP("Громкость: выше"),
     VOLUME_DOWN("Громкость: ниже"),
     PANEL("Панель действий"),
+    CLOCK("Часы на экране"),
     OPEN_SETTINGS("Настройки устройства");
 
     private final String title;
@@ -87,6 +88,9 @@ public enum Action {
                 break;
             case PANEL:
                 if (svc instanceof RemapService) ((RemapService) svc).togglePanel();
+                break;
+            case CLOCK:
+                if (svc instanceof RemapService) ((RemapService) svc).toggleClock();
                 break;
             case OPEN_SETTINGS:
                 RemapService.launch(svc, new Intent(Settings.ACTION_SETTINGS));
