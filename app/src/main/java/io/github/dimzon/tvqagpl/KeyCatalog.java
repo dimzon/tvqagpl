@@ -40,6 +40,9 @@ public final class KeyCatalog {
     };
 
     public static String label(int keyCode) {
+        if (keyCode >= RemapService.GETEVENT_BASE) {
+            return "EVDEV " + (keyCode - RemapService.GETEVENT_BASE) + " (raw " + keyCode + ")";
+        }
         String s = KeyEvent.keyCodeToString(keyCode);
         return s.startsWith("KEYCODE_") ? s.substring("KEYCODE_".length()) + " (" + keyCode + ")" : s;
     }

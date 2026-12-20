@@ -85,6 +85,6 @@ public final class MappingAction {
             return;
         }
         Intent launch = AppLauncher.launchIntentForPackage(svc, appPackage);
-        if (launch != null) svc.startActivity(launch);
+        if (launch != null) RemapService.launch(svc, launch);
     }
 }

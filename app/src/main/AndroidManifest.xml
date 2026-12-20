@@ -45,5 +45,15 @@
                 <action android:name="io.github.dimzon.tvqagpl.FIRE_SLEEP"/>
             </intent-filter>
         </receiver>
+        <!-- Слушатель уведомлений: даёт MediaSessionManager.getActiveSessions
+             для медиа-блока панели. Включается пользователем в настройках. -->
+        <service
+            android:name=".MediaListenerService"
+            android:exported="false"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService"/>
+            </intent-filter>
+        </service>
     </application>
 </manifest>

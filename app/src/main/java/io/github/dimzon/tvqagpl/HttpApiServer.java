@@ -55,14 +55,42 @@ public final class HttpApiServer {
     private ServerSocket serverSocket;
     private ExecutorService pool;
 
+    /** Единственный экземпляр на процесс: сервис и MainActivity не спорят за порт. */
+    public static synchronized HttpApiServer shared(Context c) {
+        if (shared == null) shared = new HttpApiServer(c.getApplicationContext());
+        return shared;
+    }
+
+    private static HttpApiServer shared;
+
     public HttpApiServer(Context context) {
         this.context = context.getApplicationContext();
     }
 
-    /** Слушает порт; бросает IOException, если порт занят. */
+    /** Слушает порт; бросает IOException, если порт так и не освободился. */
     public void start(int port) throws java.io.IOException {
         if (serverSocket != null && !serverSocket.isClosed()) return;
-        serverSocket = new ServerSocket(port, 64);
+        java.io.IOException last = null;
+        // Ретраи: при обновлении APK старый процесс держит порт ещё мгновение.
+        for (int attempt = 0; attempt < 4; attempt++) {
+            try {
+                ServerSocket ss = new ServerSocket();
+                // REUSEADDR — перезапуск поверх TIME_WAIT/гонки ребайнда службы.
+                ss.setReuseAddress(true);
+                ss.bind(new java.net.InetSocketAddress(port), 64);
+                serverSocket = ss;
+                break;
+            } catch (java.io.IOException e) {
+                last = e;
+                try {
+                    Thread.sleep(700);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new java.io.IOException("interrupted", ie);
+                }
+            }
+        }
+        if (serverSocket == null || serverSocket.isClosed()) throw last;
         pool = Executors.newCachedThreadPool();
         Thread acceptor = new Thread(() -> {
             while (serverSocket != null && !serverSocket.isClosed()) {
@@ -155,6 +183,14 @@ public final class HttpApiServer {
                 return macroSet(q);
             case "/api/macro/delete":
                 return macroDelete(q);
+            case "/api/getevent":
+                return geteventList();
+            case "/api/getevent/set":
+                return geteventSet(q);
+            case "/api/getevent/delete":
+                return geteventDelete(q);
+            case "/api/media-info":
+                return mediaInfo();
             case "/keyevent":
                 return keyevent(q);
             case "/swipe":
@@ -257,7 +293,7 @@ public final class HttpApiServer {
         if (a.appPackage != null) {
             Intent i = AppLauncher.launchIntentForPackage(context, a.appPackage);
             if (i != null) {
-                context.startActivity(i);
+                if (!Shell.launchIntent(context, i)) context.startActivity(i);
                 return new Response(200, "text/plain", "ok");
             }
         }
@@ -322,6 +358,114 @@ public final class HttpApiServer {
         }
         Macros.delete(context, name);
         return new Response(200, "text/plain", "ok");
+    }
+
+    /** Список getevent-назначений (в Mappings под кодами 2000+) и статус читателя. */
+    private Response geteventList() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("device", "/dev/input/event0");
+            RemapService svc = RemapService.peekInstance() instanceof RemapService
+                    ? (RemapService) RemapService.peekInstance() : null;
+            o.put("reader_running", svc != null && svc.isGeteventRunning());
+            JSONArray arr = new JSONArray();
+            for (Map.Entry<Integer, Mappings.Presses> e : Mappings.all(context).entrySet()) {
+                int code = e.getKey();
+                if (code < RemapService.GETEVENT_BASE) continue;
+                JSONObject b = new JSONObject();
+                b.put("linux_code", code - RemapService.GETEVENT_BASE);
+                b.put("synthetic_keycode", code);
+                JSONObject ps = new JSONObject();
+                Mappings.Presses p = e.getValue();
+                if (p.click != null) ps.put("click", p.click.spec());
+                if (p.longPress != null) ps.put("long", p.longPress.spec());
+                if (p.doublePress != null) ps.put("double", p.doublePress.spec());
+                b.put("presses", ps);
+                arr.put(b);
+            }
+            o.put("bindings", arr);
+        } catch (Exception ignored) {
+        }
+        return new Response(200, "application/json", o.toString());
+    }
+
+    /**
+     * /api/getevent/set?code=96&press=click&action=OPEN_SETTINGS|app=...|spec=...
+     * Назначение пишется в общий Mappings под синтет-кодом 2000+code;
+     * запускает getevent-читатель, если ещё не работает.
+     */
+    private Response geteventSet(Map<String, String> q) {
+        String codeStr = q.get("code");
+        int linuxCode;
+        try {
+            linuxCode = Integer.parseInt(codeStr == null ? "" : codeStr.trim());
+        } catch (NumberFormatException e) {
+            return new Response(400, "application/json", "{\"error\":\"bad_code\"}");
+        }
+        String pressStr = q.getOrDefault("press", "click");
+        Mappings.Press press = "long".equals(pressStr) ? Mappings.Press.LONG
+                : "double".equals(pressStr) ? Mappings.Press.DOUBLE : Mappings.Press.CLICK;
+        String spec = q.get("action") != null ? q.get("action")
+                : q.get("app") != null ? MappingAction.APP_PREFIX + q.get("app")
+                : q.get("spec");
+        if (spec == null || spec.isEmpty()) {
+            return new Response(400, "application/json", "{\"error\":\"missing_spec\"}");
+        }
+        MappingAction a = MappingAction.parse(spec);
+        if (a.action == null && a.appPackage == null && a.macroName == null) {
+            return new Response(400, "application/json", "{\"error\":\"bad_spec\"}");
+        }
+        Mappings.put(context, RemapService.GETEVENT_BASE + linuxCode, press, a);
+        RemapService svc = RemapService.peekInstance() instanceof RemapService
+                ? (RemapService) RemapService.peekInstance() : null;
+        if (svc != null) svc.startGeteventIfNeeded();
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** /api/getevent/delete?code=96 — снять все виды нажатий этого сканкода. */
+    private Response geteventDelete(Map<String, String> q) {
+        String codeStr = q.get("code");
+        int linuxCode;
+        try {
+            linuxCode = Integer.parseInt(codeStr == null ? "" : codeStr.trim());
+        } catch (NumberFormatException e) {
+            return new Response(400, "application/json", "{\"error\":\"bad_code\"}");
+        }
+        Mappings.removeAll(context, RemapService.GETEVENT_BASE + linuxCode);
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** Активные медиа-сессии (доступ через NotificationListener). */
+    private Response mediaInfo() {
+        JSONArray arr = new JSONArray();
+        try {
+            android.media.session.MediaSessionManager msm =
+                    (android.media.session.MediaSessionManager) context
+                            .getSystemService(Context.MEDIA_SESSION_SERVICE);
+            android.content.ComponentName cn = new android.content.ComponentName(
+                    context, MediaListenerService.class);
+            for (android.media.session.MediaController mc : msm.getActiveSessions(cn)) {
+                JSONObject o = new JSONObject();
+                o.put("package", mc.getPackageName());
+                android.media.MediaMetadata md = mc.getMetadata();
+                if (md != null) {
+                    o.put("title", md.getString(android.media.MediaMetadata.METADATA_KEY_TITLE));
+                    o.put("artist", md.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST));
+                }
+                android.media.session.PlaybackState ps = mc.getPlaybackState();
+                o.put("playing", ps != null && ps.getState() == android.media.session.PlaybackState.STATE_PLAYING);
+                arr.put(o);
+            }
+        } catch (SecurityException | IllegalStateException e) {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("error", "listener_not_enabled");
+            } catch (Exception ignored) {
+            }
+            arr.put(o);
+        } catch (Exception ignored) {
+        }
+        return new Response(200, "application/json", arr.toString());
     }
 
     private Response keyevent(Map<String, String> q) {

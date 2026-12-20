@@ -17,9 +17,15 @@
 package io.github.dimzon.tvqagpl;
 
 import android.accessibilityservice.AccessibilityService;
+import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.PixelFormat;
 import android.media.AudioManager;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -58,6 +64,12 @@ public final class RemapService extends AccessibilityService {
     private final List<Button> panelButtons = new ArrayList<>();
     private int panelFocus;
 
+    /** Синтетические коды getevent-назначений: 2000 + linux-сканкод. */
+    public static final int GETEVENT_BASE = 2000;
+
+    /** Читатель сырых evdev-кнопок (su getevent); null — не запущен. */
+    private GeteventReader geReader;
+
     /** Машина нажатий: по коду кнопки — текущее состояние и таймеры. */
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Map<Integer, PressState> presses = new HashMap<>();
@@ -77,10 +89,20 @@ public final class RemapService extends AccessibilityService {
     protected void onServiceConnected() {
         instance = this;
         Log.d("tvQaGPL", "connected");
+        startGeteventIfNeeded();
+        // HTTP API поднимаем, если пользователь включал его кнопкой.
+        if (getSharedPreferences("settings", MODE_PRIVATE).getBoolean("http_enabled", false)) {
+            try {
+                HttpApiServer.shared(this).start(HttpApiServer.DEFAULT_PORT);
+            } catch (Exception e) {
+                Log.d(TAG, "http autostart failed: " + e.getMessage());
+            }
+        }
     }
 
     @Override
     public void onDestroy() {
+        stopGetevent();
         hidePanel();
         handler.removeCallbacksAndMessages(null);
         presses.clear();
@@ -88,9 +110,57 @@ public final class RemapService extends AccessibilityService {
         super.onDestroy();
     }
 
+    /** Запускает getevent-читатель, если есть getevent-назначения (коды 2000+). */
+    public void startGeteventIfNeeded() {
+        if (geReader != null) return;
+        for (int code : Mappings.all(this).keySet()) {
+            if (code < GETEVENT_BASE) continue;
+            geReader = new GeteventReader("/dev/input/event0", (linuxCode, down) ->
+                    handler.post(() -> onEvdevKey(linuxCode, down)));
+            geReader.start();
+            Log.d(TAG, "getevent reader started");
+            return;
+        }
+    }
+
+    public void stopGetevent() {
+        if (geReader != null) {
+            geReader.stop();
+            geReader = null;
+            Log.d(TAG, "getevent reader stopped");
+        }
+    }
+
+    public boolean isGeteventRunning() {
+        return geReader != null && geReader.isRunning();
+    }
+
+    /**
+     * Сырая evdev-кнопка (SU-канал): событие уже ушло в систему, здесь оно
+     * питает ту же машину нажатий под синтетическим кодом 2000+сканкод.
+     */
+    private void onEvdevKey(int linuxCode, boolean down) {
+        int synthetic = GETEVENT_BASE + linuxCode;
+        long now = SystemClock.uptimeMillis();
+        KeyEvent ke = new KeyEvent(now, now,
+                down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, synthetic, 0);
+        handleMappedKey(synthetic, ke);
+    }
+
     /** Живет ли служба (для статусной строки в приложении). */
     public static boolean isRunning() {
         return instance != null;
+    }
+
+    /**
+     * Запуск активити из службы: на PIE+ (targetSdk 28+) startActivity из фона
+     * блокируется без исключений, поэтому при наличии su выполняем am start
+     * (канал tvQA); иначе — startActivity (на 10+ спецвозможностям разрешено).
+     */
+    public static void launch(AccessibilityService svc, Intent intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (Shell.launchIntent(svc, intent)) return;
+        svc.startActivity(intent);
     }
 
     /** Текущий экземпляр службы для исполнения действий (null — не запущена). */
@@ -360,6 +430,8 @@ public final class RemapService extends AccessibilityService {
         hint.setTextSize(13);
         root.addView(hint, margin());
 
+        addMediaSection(root);
+
         GridLayout grid = new GridLayout(this);
         grid.setColumnCount(4);
         panelButtons.clear();
@@ -373,7 +445,7 @@ public final class RemapService extends AccessibilityService {
             tile.setAllCaps(false);
             tile.setOnClickListener(v -> {
                 hidePanel();
-                startActivity(AppLauncher.launchIntent(ri));
+                launch(this, AppLauncher.launchIntent(ri));
             });
             GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
             glp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
@@ -417,6 +489,69 @@ public final class RemapService extends AccessibilityService {
         panelView = null;
         panelButtons.clear();
         Log.d(TAG, "panel hidden");
+    }
+
+    /**
+     * Медиа-блок панели: активная медиа-сессия (титул/исполнитель + транспорт).
+     * Доступ к сессиям — через MediaSessionManager; нужен включённый
+     * NotificationListener (MediaListenerService). Без доступа блок не рисуем.
+     */
+    private void addMediaSection(LinearLayout root) {
+        List<MediaController> sessions;
+        try {
+            MediaSessionManager msm =
+                    (MediaSessionManager) getSystemService(Context.MEDIA_SESSION_SERVICE);
+            sessions = msm.getActiveSessions(
+                    new ComponentName(this, MediaListenerService.class));
+        } catch (SecurityException | IllegalStateException e) {
+            sessions = null; // слушатель не включён
+        }
+        if (sessions == null || sessions.isEmpty()) return;
+        MediaController mc = sessions.get(0);
+
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+
+        MediaMetadata md = mc.getMetadata();
+        TextView now = new TextView(this);
+        String title = md != null ? md.getString(MediaMetadata.METADATA_KEY_TITLE) : null;
+        String artist = md != null ? md.getString(MediaMetadata.METADATA_KEY_ARTIST) : null;
+        now.setText((title != null ? title : "Медиа")
+                + (artist != null ? " — " + artist : ""));
+        now.setTextSize(15);
+        block.addView(now, margin());
+
+        GridLayout row = new GridLayout(this);
+        row.setColumnCount(4);
+        MediaController.TransportControls tc = mc.getTransportControls();
+        boolean playing = mc.getPlaybackState() != null
+                && mc.getPlaybackState().getState() == PlaybackState.STATE_PLAYING;
+        addPanelButton(row, "⏮", v -> tc.skipToPrevious());
+        addPanelButton(row, playing ? "⏸" : "▶", v -> {
+            if (playing) tc.pause(); else tc.play();
+        });
+        addPanelButton(row, "⏭", v -> tc.skipToNext());
+        addPanelButton(row, "■", v -> tc.stop());
+        block.addView(row, margin());
+        root.addView(block);
+    }
+
+    /** Транспортная кнопка медиа-блока: в сетке и в списке фокуса панели. */
+    private void addPanelButton(GridLayout row, String label,
+            android.view.View.OnClickListener onClick) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setOnClickListener(v -> {
+            onClick.onClick(v);
+            hidePanel();
+        });
+        GridLayout.LayoutParams glp = new GridLayout.LayoutParams();
+        glp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
+        glp.width = 0;
+        int m = dp(6);
+        glp.setMargins(m, m, m, m);
+        row.addView(b, glp);
+        panelButtons.add(b);
     }
 
     /** Подсветка текущего тайла панели. */

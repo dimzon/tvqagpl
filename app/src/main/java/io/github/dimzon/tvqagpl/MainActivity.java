@@ -234,12 +234,16 @@ public final class MainActivity extends Activity {
     }
 
     private void toggleHttp() {
-        if (httpServer == null) httpServer = new HttpApiServer(this);
+        if (httpServer == null) httpServer = HttpApiServer.shared(this);
         try {
             if (httpServer.isRunning()) {
                 httpServer.stop();
+                getSharedPreferences("settings", MODE_PRIVATE).edit()
+                        .putBoolean("http_enabled", false).apply();
             } else {
                 httpServer.start(HttpApiServer.DEFAULT_PORT);
+                getSharedPreferences("settings", MODE_PRIVATE).edit()
+                        .putBoolean("http_enabled", true).apply();
             }
         } catch (Exception e) {
             Log.d(TAG, "http toggle failed: " + e.getMessage());

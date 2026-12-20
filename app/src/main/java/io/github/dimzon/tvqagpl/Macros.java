@@ -102,7 +102,7 @@ public final class Macros {
                 Action.parse(step.getString("action")).apply(svc);
             } else if (step.has("app")) {
                 Intent li = AppLauncher.launchIntentForPackage(c, step.getString("app"));
-                if (li != null) c.startActivity(li);
+                if (li != null) RemapService.launch(svc, li);
             }
         } catch (Exception ignored) {
             // Битый шаг — пропускаем.

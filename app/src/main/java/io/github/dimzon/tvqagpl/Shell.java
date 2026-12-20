@@ -16,9 +16,25 @@
  */
 package io.github.dimzon.tvqagpl;
 
+import android.content.Context;
+import android.content.Intent;
+
 /** Оболочечные команды с привилегиями root (root-adb/su боксы). */
 public final class Shell {
     private Shell() {
+    }
+
+    /** Результат первой проверки su (null — ещё не проверяли). */
+    private static volatile Boolean suOk;
+
+    /** Есть ли рабочий su (проверка один раз, результат кэшируется). */
+    public static boolean available(Context c) {
+        Boolean ok = suOk;
+        if (ok == null) {
+            ok = su("true");
+            suOk = ok;
+        }
+        return ok;
     }
 
     /** su -c команда; true — нулевой код возврата. */
@@ -29,5 +45,18 @@ public final class Shell {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /** am start по интенту: работает из фона на root-боксах (канал tvQA). */
+    public static boolean launchIntent(Context c, Intent intent) {
+        if (!available(c)) return false;
+        StringBuilder cmd = new StringBuilder("am start");
+        if (intent.getComponent() != null) {
+            cmd.append(" -n ").append(intent.getComponent().flattenToString());
+        } else {
+            cmd.append(" -a ").append(intent.getAction());
+            if (intent.getData() != null) cmd.append(" -d ").append(intent.getData());
+        }
+        return su(cmd.toString());
     }
 }

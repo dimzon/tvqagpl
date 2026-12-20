@@ -89,8 +89,7 @@ public enum Action {
                 if (svc instanceof RemapService) ((RemapService) svc).togglePanel();
                 break;
             case OPEN_SETTINGS:
-                svc.startActivity(new Intent(Settings.ACTION_SETTINGS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                RemapService.launch(svc, new Intent(Settings.ACTION_SETTINGS));
                 break;
             case NONE:
                 break;
