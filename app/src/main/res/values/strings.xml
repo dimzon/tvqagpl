@@ -6,7 +6,7 @@
     <string name="open_accessibility_settings">Настройки спец. возможностей</string>
     <string name="add_mapping">Добавить</string>
     <string name="remove_mapping">Удалить выбранное</string>
-    <string name="editor_key_from">Кнопка</string>
-    <string name="editor_action_to">Действие</string>
+    <string name="editor_key_from">Кнопка:</string>
+    <string name="editor_action_to">Действие:</string>
     <string name="mappings_title">Назначения</string>
 </resources>

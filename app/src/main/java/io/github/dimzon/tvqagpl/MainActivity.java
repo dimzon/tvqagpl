@@ -20,14 +20,13 @@ import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 
 import java.util.Map;
@@ -36,7 +35,9 @@ import java.util.TreeMap;
 /**
  * Редактор назначений «кнопка пульта → действие»: статус службы, переход в системные
  * настройки спецвозможностей, список назначений (тап по строке — удалить) и добавление.
- * Интерфейс собран программно из framework-виджетов, без XML-лейаутов и зависимостей.
+ * Кнопка/действие выбираются кнопками-циклами (тап — шаг на одну позицию) — без попапов,
+ * чтобы управление было одинаково надёжным с пульта и по adb. Интерфейс собран
+ * программно из framework-виджетов, без XML-лейаутов и зависимостей.
  */
 public final class MainActivity extends Activity {
 
@@ -57,14 +58,17 @@ public final class MainActivity extends Activity {
             KeyEvent.KEYCODE_CAPTIONS, KeyEvent.KEYCODE_GUIDE,
     };
 
-    private Spinner fromKey;
-    private Spinner toAction;
+    private int keyIndex;
+    private int actionIndex;
+    private Button keyButton;
+    private Button actionButton;
     private LinearLayout mappingsBox;
     private TextView status;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        applyIntentEdits(getIntent());
 
         int pad = (int) (getResources().getDisplayMetrics().density * 16);
         LinearLayout root = new LinearLayout(this);
@@ -89,28 +93,21 @@ public final class MainActivity extends Activity {
         mappingsBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(mappingsBox, margin());
 
-        TextView hint = new TextView(this);
-        hint.setText(R.string.remove_mapping);
-        root.addView(hint, margin());
+        keyButton = new Button(this);
+        keyButton.setAllCaps(false);
+        keyButton.setOnClickListener(v -> {
+            keyIndex = (keyIndex + 1) % SOURCE_KEYCODES.length;
+            keyButton.setText(keyButtonText());
+        });
+        root.addView(keyButton, margin());
 
-        LinearLayout editor = new LinearLayout(this);
-        editor.setOrientation(LinearLayout.HORIZONTAL);
-        fromKey = new Spinner(this);
-        toAction = new Spinner(this);
-        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        editor.addView(fromKey, half);
-        editor.addView(toAction, half);
-        root.addView(editor, margin());
-
-        ArrayAdapter<String> keyAdapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, keyLabels());
-        keyAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        fromKey.setAdapter(keyAdapter);
-
-        ArrayAdapter<String> actionAdapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, Action.titles());
-        actionAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        toAction.setAdapter(actionAdapter);
+        actionButton = new Button(this);
+        actionButton.setAllCaps(false);
+        actionButton.setOnClickListener(v -> {
+            actionIndex = (actionIndex + 1) % Action.values().length;
+            actionButton.setText(actionButtonText());
+        });
+        root.addView(actionButton, margin());
 
         Button add = new Button(this);
         add.setText(R.string.add_mapping);
@@ -120,6 +117,35 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
         setContentView(scroll);
+
+        refreshEditor();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        applyIntentEdits(intent);
+        refresh();
+    }
+
+    /**
+     * Intent-API редактирования назначений (для adb и будущих интеграций):
+     * add_key (int) + add_action (String = имя Action), remove_key (int).
+     */
+    private void applyIntentEdits(Intent in) {
+        if (in == null) return;
+        if (in.hasExtra("remove_key")) {
+            int rk = in.getIntExtra("remove_key", 0);
+            Mappings.remove(this, rk);
+            Log.d("tvQaGPL", "intent edit: remove key=" + rk);
+        }
+        int addKey = in.getIntExtra("add_key", -1);
+        String addAction = in.getStringExtra("add_action");
+        if (addKey >= 0 && addAction != null) {
+            Mappings.put(this, addKey, Action.parse(addAction));
+            Log.d("tvQaGPL", "intent edit: add key=" + addKey + " action=" + addAction);
+        }
     }
 
     @Override
@@ -136,7 +162,21 @@ public final class MainActivity extends Activity {
         return lp;
     }
 
+    private String keyButtonText() {
+        return getString(R.string.editor_key_from) + " " + keyLabel(SOURCE_KEYCODES[keyIndex]);
+    }
+
+    private String actionButtonText() {
+        return getString(R.string.editor_action_to) + " " + Action.values()[actionIndex].title();
+    }
+
+    private void refreshEditor() {
+        keyButton.setText(keyButtonText());
+        actionButton.setText(actionButtonText());
+    }
+
     private void refresh() {
+        refreshEditor();
         status.setText(RemapService.isRunning()
                 ? R.string.service_status_on
                 : R.string.service_status_off);
@@ -154,8 +194,7 @@ public final class MainActivity extends Activity {
             TextView row = new TextView(this);
             row.setTextSize(16);
             row.setPadding(0, (int) (getResources().getDisplayMetrics().density * 8), 0, 0);
-            String label = keyLabel(e.getKey());
-            row.setText(label + "  →  " + e.getValue().title());
+            row.setText(keyLabel(e.getKey()) + "  →  " + e.getValue().title());
             row.setOnClickListener(v -> {
                 Mappings.remove(this, e.getKey());
                 refresh();
@@ -165,20 +204,14 @@ public final class MainActivity extends Activity {
     }
 
     private void addMapping() {
-        int keyCode = SOURCE_KEYCODES[Math.max(0, fromKey.getSelectedItemPosition())];
-        Action action = Action.parse(Action.names()[Math.max(0, toAction.getSelectedItemPosition())]);
-        Mappings.put(this, keyCode, action);
+        Mappings.put(this, SOURCE_KEYCODES[keyIndex], Action.values()[actionIndex]);
+        keyIndex = 0;
+        actionIndex = 0;
         refresh();
     }
 
     private static String keyLabel(int keyCode) {
         String s = KeyEvent.keyCodeToString(keyCode);
         return s.startsWith("KEYCODE_") ? s.substring("KEYCODE_".length()) + " (" + keyCode + ")" : s;
-    }
-
-    private static String[] keyLabels() {
-        String[] out = new String[SOURCE_KEYCODES.length];
-        for (int i = 0; i < SOURCE_KEYCODES.length; i++) out[i] = keyLabel(SOURCE_KEYCODES[i]);
-        return out;
     }
 }

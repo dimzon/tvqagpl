@@ -18,8 +18,10 @@ package io.github.dimzon.tvqagpl;
 
 import android.accessibilityservice.AccessibilityService;
 import android.content.Context;
+import android.content.Intent;
 import android.media.AudioManager;
 import android.os.SystemClock;
+import android.provider.Settings;
 import android.view.KeyEvent;
 
 /** Каталог действий, в которые превращается перехваченное нажатие кнопки пульта. */
@@ -34,7 +36,9 @@ public enum Action {
     MEDIA_NEXT("Медиа: следующий трек"),
     MEDIA_PREV("Медиа: предыдущий трек"),
     VOLUME_UP("Громкость: выше"),
-    VOLUME_DOWN("Громкость: ниже");
+    VOLUME_DOWN("Громкость: ниже"),
+    PANEL("Панель действий"),
+    OPEN_SETTINGS("Настройки устройства");
 
     private final String title;
 
@@ -80,6 +84,13 @@ public enum Action {
                 break;
             case VOLUME_DOWN:
                 am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0);
+                break;
+            case PANEL:
+                if (svc instanceof RemapService) ((RemapService) svc).togglePanel();
+                break;
+            case OPEN_SETTINGS:
+                svc.startActivity(new Intent(Settings.ACTION_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 break;
             case NONE:
                 break;
