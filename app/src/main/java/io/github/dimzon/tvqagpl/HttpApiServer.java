@@ -70,10 +70,30 @@ import java.util.concurrent.Executors;
 public final class HttpApiServer {
 
     public static final int DEFAULT_PORT = 7878;
+    /** Легаси-порт tvQA (совместимость со старыми интеграциями). */
+    public static final int DEFAULT_LEGACY_PORT = 8080;
 
     private final Context context;
     private ServerSocket serverSocket;
+    private ServerSocket legacySocket;
     private ExecutorService pool;
+
+    /** Сохранённый порт API (переживает перезапуск службы). */
+    public static int port(Context c) {
+        return c.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getInt("http_port", DEFAULT_PORT);
+    }
+
+    /** Легаси-порт: значение и включённость. */
+    public static int legacyPort(Context c) {
+        return c.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getInt("http_legacy_port", DEFAULT_LEGACY_PORT);
+    }
+
+    public static boolean legacyOn(Context c) {
+        return c.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getBoolean("http_legacy", true);
+    }
 
     /** Единственный экземпляр на процесс: сервис и MainActivity не спорят за порт. */
     public static synchronized HttpApiServer shared(Context c) {
@@ -112,18 +132,43 @@ public final class HttpApiServer {
         }
         if (serverSocket == null || serverSocket.isClosed()) throw last;
         pool = Executors.newCachedThreadPool();
+        acceptOn(serverSocket, "tvQaGPL-HttpApi");
+        // Легаси-порт tvQA: тот же роутер на соседнем порту.
+        stopLegacy();
+        if (legacyOn(context)) {
+            try {
+                ServerSocket ls = new ServerSocket();
+                ls.setReuseAddress(true);
+                ls.bind(new java.net.InetSocketAddress(legacyPort(context)), 64);
+                legacySocket = ls;
+                acceptOn(ls, "tvQaGPL-HttpLegacy");
+            } catch (Exception ignored) {
+                // Легаси-порт занят — основной продолжает работать.
+            }
+        }
+    }
+
+    private void acceptOn(ServerSocket ss, String name) {
         Thread acceptor = new Thread(() -> {
-            while (serverSocket != null && !serverSocket.isClosed()) {
+            while (ss != null && !ss.isClosed()) {
                 try {
-                    Socket s = serverSocket.accept();
+                    Socket s = ss.accept();
                     pool.execute(() -> serve(s));
                 } catch (Exception e) {
-                    if (serverSocket == null || serverSocket.isClosed()) break;
+                    if (ss.isClosed()) break;
                 }
             }
-        }, "tvQaGPL-HttpApi");
+        }, name);
         acceptor.setDaemon(true);
         acceptor.start();
+    }
+
+    private void stopLegacy() {
+        try {
+            if (legacySocket != null) legacySocket.close();
+        } catch (Exception ignored) {
+        }
+        legacySocket = null;
     }
 
     public void stop() {
@@ -132,6 +177,7 @@ public final class HttpApiServer {
         } catch (Exception ignored) {
         }
         serverSocket = null;
+        stopLegacy();
         if (pool != null) pool.shutdownNow();
     }
 
@@ -145,16 +191,30 @@ public final class HttpApiServer {
             BufferedReader in = new BufferedReader(
                     new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
             String requestLine = in.readLine();
-            if (requestLine == null || !requestLine.startsWith("GET")) {
+            if (requestLine == null) return;
+            String method = requestLine.substring(0, requestLine.indexOf(' '));
+            // GET/POST/PUT/DELETE равнозначны (REST 3.10 у tvQA); прочие — 405.
+            if (!method.equals("GET") && !method.equals("POST")
+                    && !method.equals("PUT") && !method.equals("DELETE")) {
                 respond(socket, new Response(405, "application/json", "{\"error\":\"method_not_allowed\"}"));
                 return;
             }
             // Строку запроса и заголовки дочитываем до пустой строки.
             Map<String, String> headers = new LinkedHashMap<>();
             String line;
+            int contentLength = 0;
             while ((line = in.readLine()) != null && !line.isEmpty()) {
                 int colon = line.indexOf(':');
-                if (colon > 0) headers.put(line.substring(0, colon).trim().toLowerCase(), line.substring(colon + 1).trim());
+                if (colon > 0) {
+                    String k = line.substring(0, colon).trim().toLowerCase();
+                    headers.put(k, line.substring(colon + 1).trim());
+                    if (k.equals("content-length")) {
+                        try {
+                            contentLength = Integer.parseInt(line.substring(colon + 1).trim());
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                }
             }
             int q = requestLine.indexOf('?');
             String path = requestLine.substring(requestLine.indexOf(' ') + 1,
@@ -168,7 +228,27 @@ public final class HttpApiServer {
                             URLDecoder.decode(pair.substring(eq + 1), "UTF-8"));
                 }
             }
-            Response r = route(path, query);
+            // Тело POST/PUT: JSON-объект доливает параметры (строка запроса старше).
+            if (contentLength > 0 && (method.equals("POST") || method.equals("PUT"))) {
+                char[] body = new char[Math.min(contentLength, 65536)];
+                int read = 0;
+                while (read < body.length) {
+                    int n = in.read(body, read, body.length - read);
+                    if (n < 0) break;
+                    read += n;
+                }
+                try {
+                    org.json.JSONObject o = new org.json.JSONObject(
+                            new String(body, 0, read));
+                    for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) {
+                        String k = it.next();
+                        if (!query.containsKey(k)) query.put(k, String.valueOf(o.opt(k)));
+                    }
+                } catch (Exception ignored) {
+                    // Не JSON — тело игнорируем.
+                }
+            }
+            Response r = path.equals("/") ? webRemote() : route(path, query);
             respond(socket, r);
         } catch (Exception e) {
             try {
@@ -181,6 +261,38 @@ public final class HttpApiServer {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    /** Веб-пульт: страница с кнопками пульта (та же сеть, без аутентификации). */
+    private Response webRemote() {
+        String html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                + "<title>tvQaGPL</title><style>"
+                + "body{background:#14101f;color:#eee;font-family:sans-serif;text-align:center}"
+                + "button{width:96px;height:52px;margin:4px;font-size:20px;"
+                + "background:#3a3550;color:#eee;border:0;border-radius:8px}"
+                + "h3{margin:8px}"
+                + "</style></head><body><h3>tvQaGPL — пульт</h3><div id=\"g\"></div><script>"
+                + "function k(c){fetch('/keyevent?keycode='+c)}"
+                + "function s(x,y,x2,y2){fetch('/touch?x='+x+'&y='+y+'&x2='+x2+'&y2='+y2+'&dur=120')}"
+                + "var up=document.createElement('button');up.textContent='↑';"
+                + "up.ontouchstart=function(){s(960,600,960,900)};up.onclick=function(){k(19)};"
+                + "var dn=document.createElement('button');dn.textContent='↓';"
+                + "dn.ontouchstart=function(){s(960,900,960,600)};dn.onclick=function(){k(20)};"
+                + "var lf=document.createElement('button');lf.textContent='←';lf.onclick=function(){k(21)};"
+                + "var rt=document.createElement('button');rt.textContent='→';rt.onclick=function(){k(22)};"
+                + "var ok=document.createElement('button');ok.textContent='OK';ok.onclick=function(){k(23)};"
+                + "var bk=document.createElement('button');bk.textContent='Back';bk.onclick=function(){k(4)};"
+                + "var hm=document.createElement('button');hm.textContent='Home';hm.onclick=function(){k(3)};"
+                + "var pp=document.createElement('button');pp.textContent='▶';pp.onclick=function(){k(126)};"
+                + "var st=document.createElement('button');st.textContent='■';st.onclick=function(){k(86)};"
+                + "var vu=document.createElement('button');vu.textContent='Vol+';vu.onclick=function(){k(24)};"
+                + "var vd=document.createElement('button');vd.textContent='Vol−';vd.onclick=function(){k(25)};"
+                + "var rows=[[bk,hm,pp],[lf,ok,rt],[vu,vd,st],[up,dn]];"
+                + "rows.forEach(function(r){var d=document.createElement('div');"
+                + "r.forEach(function(b){d.appendChild(b)});document.getElementById('g').appendChild(d)};"
+                + "</script></body></html>";
+        return new Response(200, "text/html", html);
     }
 
     private Response route(String path, Map<String, String> q) {
@@ -207,6 +319,8 @@ public final class HttpApiServer {
                 return varDelete(q);
             case "/api/settings":
                 return settings(q);
+            case "/api/server":
+                return serverSettings(q);
             case "/api/macros":
                 return macrosList();
             case "/api/macro/set":
@@ -461,6 +575,39 @@ public final class HttpApiServer {
             }
         }
         return new Response(503, "application/json", "{\"error\":\"service_not_running\"}");
+    }
+
+    /** /api/server — порт API и легаси-порт; меняет и перезапускает слушатели. */
+    private Response serverSettings(Map<String, String> q) {
+        SharedPreferences p = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        int cur = p.getInt("http_port", DEFAULT_PORT);
+        int curLegacy = p.getInt("http_legacy_port", DEFAULT_LEGACY_PORT);
+        boolean curLegacyOn = p.getBoolean("http_legacy", true);
+        Integer port = null, legacy = null;
+        try {
+            if (q.containsKey("port")) port = Integer.parseInt(q.get("port").trim());
+            if (q.containsKey("legacy_port")) legacy = Integer.parseInt(q.get("legacy_port").trim());
+        } catch (NumberFormatException e) {
+            return err(400, "bad_number");
+        }
+        if (port != null && (port < 1024 || port > 65535)) return err(400, "out_of_range");
+        if (legacy != null && (legacy < 1024 || legacy > 65535)) return err(400, "out_of_range");
+        boolean legacyOn = q.containsKey("legacy") ? on(q, "legacy") : curLegacyOn;
+        int newPort = port != null ? port : cur;
+        int newLegacy = legacy != null ? legacy : curLegacy;
+        if (legacyOn && newPort == newLegacy) return err(400, "same_port");
+        p.edit().putInt("http_port", newPort)
+                .putInt("http_legacy_port", newLegacy)
+                .putBoolean("http_legacy", legacyOn).apply();
+        // Перезапуск слушателей с новыми портами (поток пула — безопасно).
+        stop();
+        try {
+            start(newPort);
+        } catch (Exception e) {
+            return err(503, "restart_failed");
+        }
+        return new Response(200, "text/plain", "ok port=" + newPort
+                + " legacy=" + (legacyOn ? newLegacy : "off"));
     }
 
     /** Настройки таймингов нажатий: long_ms / double_ms. */

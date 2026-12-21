@@ -105,7 +105,7 @@ public final class RemapService extends AccessibilityService {
         // HTTP API поднимаем, если пользователь включал его кнопкой.
         if (getSharedPreferences("settings", MODE_PRIVATE).getBoolean("http_enabled", false)) {
             try {
-                HttpApiServer.shared(this).start(HttpApiServer.DEFAULT_PORT);
+                HttpApiServer.shared(this).start(HttpApiServer.port(this));
             } catch (Exception e) {
                 Log.d(TAG, "http autostart failed: " + e.getMessage());
             }

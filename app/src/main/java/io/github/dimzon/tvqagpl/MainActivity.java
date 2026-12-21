@@ -293,7 +293,8 @@ public final class MainActivity extends Activity {
 
     private void refreshHttpButton() {
         boolean on = HttpApiServer.shared(this).isRunning();
-        httpButton.setText(getString(on ? R.string.http_on : R.string.http_off) + " (7878)");
+        httpButton.setText(getString(on ? R.string.http_on : R.string.http_off)
+                + " (" + HttpApiServer.port(this) + ")");
     }
 
     private void toggleHttp() {
@@ -304,7 +305,7 @@ public final class MainActivity extends Activity {
                 getSharedPreferences("settings", MODE_PRIVATE).edit()
                         .putBoolean("http_enabled", false).apply();
             } else {
-                server.start(HttpApiServer.DEFAULT_PORT);
+                server.start(HttpApiServer.port(this));
                 getSharedPreferences("settings", MODE_PRIVATE).edit()
                         .putBoolean("http_enabled", true).apply();
             }
