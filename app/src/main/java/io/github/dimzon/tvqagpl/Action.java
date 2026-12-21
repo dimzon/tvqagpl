@@ -44,6 +44,11 @@ public enum Action {
     MOUSE_OFF("Курсор (мышь): выключить"),
     MOUSE_PICK("Курсор: снять координаты"),
     POWER_DIALOG("Диалог питания: показать"),
+    NIGHT_MODE("Фильтр экрана (ночной режим)"),
+    SYSINFO("Системная информация: оверлей"),
+    REBOOT("Перезагрузка устройства"),
+    SHUTDOWN("Выключение устройства"),
+    RECOVERY("Перезагрузка в Recovery"),
     OPEN_SETTINGS("Настройки устройства");
 
     private final String title;
@@ -112,6 +117,21 @@ public enum Action {
             case POWER_DIALOG:
                 if (svc instanceof RemapService) ((RemapService) svc).powerDialog();
                 else svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG);
+                break;
+            case NIGHT_MODE:
+                if (svc instanceof RemapService) ((RemapService) svc).toggleNight();
+                break;
+            case SYSINFO:
+                if (svc instanceof RemapService) ((RemapService) svc).toggleSysInfo();
+                break;
+            case REBOOT:
+                Shell.su("reboot");
+                break;
+            case SHUTDOWN:
+                Shell.su("reboot -p");
+                break;
+            case RECOVERY:
+                Shell.su("reboot recovery");
                 break;
             case OPEN_SETTINGS:
                 RemapService.launch(svc, new Intent(Settings.ACTION_SETTINGS));

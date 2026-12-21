@@ -390,6 +390,14 @@ public final class RemapService extends AccessibilityService {
             return false;
         }
 
+        // Фильтр экрана: BACK и кнопка ночного режима снимают, прочие проходят.
+        if (nightView != null && event.getAction() == KeyEvent.ACTION_DOWN) {
+            if (code == KeyEvent.KEYCODE_BACK || code == 177 /* KEYCODE_NIGHT_MODE */) {
+                toggleNight();
+                return true;
+            }
+        }
+
         // Кастомное меню: список действий, D-pad/OK, BACK закрывает.
         if (menuView != null) {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
@@ -418,6 +426,184 @@ public final class RemapService extends AccessibilityService {
         // Машина нажатий: короткое / долгое / двойное по назначениям кнопки.
         if (handleMappedKey(code, event)) return true;
         return false;
+    }
+
+    // -------------------------------------------------- ночной фильтр и sysinfo
+
+    private android.view.View nightView;
+
+    /** Ночной фильтр: показать/скрыть затемнение (любой поток). */
+    public void toggleNight() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post(this::toggleNight);
+            return;
+        }
+        WindowManager wm = getSystemService(WindowManager.class);
+        if (nightView != null) {
+            try {
+                wm.removeView(nightView);
+            } catch (Exception ignored) {
+            }
+            nightView = null;
+            return;
+        }
+        android.view.View v = new android.view.View(this);
+        v.setBackgroundColor(0x66000000); // затемнение ~40%
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT);
+        wm.addView(v, lp);
+        nightView = v;
+    }
+
+    static boolean nightOn() {
+        RemapService s = instance;
+        return s != null && s.nightView != null;
+    }
+
+    private LinearLayout sysInfoView;
+    private TextView sysInfoText;
+    private final Runnable sysInfoTick = new Runnable() {
+        @Override
+        public void run() {
+            if (sysInfoView == null) return;
+            sysInfoText.setText(sysInfoLine());
+            handler.postDelayed(this, 1000);
+        }
+    };
+
+    /** Оверлей системной информации: RAM, uptime, приложение, IP (любой поток). */
+    public void toggleSysInfo() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post(this::toggleSysInfo);
+            return;
+        }
+        WindowManager wm = getSystemService(WindowManager.class);
+        if (sysInfoView != null) {
+            try {
+                wm.removeView(sysInfoView);
+            } catch (Exception ignored) {
+            }
+            sysInfoView = null;
+            handler.removeCallbacks(sysInfoTick);
+            return;
+        }
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(0xB014101F);
+        int p = dp(10);
+        root.setPadding(p, p, p, p);
+        sysInfoText = new TextView(this);
+        sysInfoText.setTextSize(12);
+        sysInfoText.setTextColor(0xFFEEEEEE);
+        root.addView(sysInfoText);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        wm.addView(root, lp);
+        sysInfoView = root;
+        handler.post(sysInfoTick);
+    }
+
+    boolean sysInfoOn() {
+        return sysInfoView != null;
+    }
+
+    /** Строка статистики для оверлея. */
+    private String sysInfoLine() {
+        long avail = 0, total = 0;
+        java.util.Scanner sc = null;
+        try {
+            sc = new java.util.Scanner(new java.io.File("/proc/meminfo"));
+            while (sc.hasNextLine()) {
+                String line = sc.nextLine();
+                if (line.startsWith("MemTotal:")) {
+                    total = Long.parseLong(line.replaceAll("[^0-9]", ""));
+                } else if (line.startsWith("MemAvailable:")) {
+                    avail = Long.parseLong(line.replaceAll("[^0-9]", ""));
+                    break;
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (sc != null) sc.close();
+        }
+        long usedPct = total == 0 ? 0 : (total - avail) * 100 / total;
+        long up = SystemClock.elapsedRealtime() / 1000;
+        String ip = Vars.builtin(this, "network.ip");
+        return "RAM " + usedPct + "% (" + (total - avail) / 1024 + "/" + total / 1024 + " МБ)"
+                + "  uptime " + (up / 3600) + ":" + String.format("%02d", up / 60 % 60)
+                + "\nApp: " + (fgPackage.isEmpty() ? "—" : fgPackage)
+                + "\nIP: " + (ip == null || ip.isEmpty() ? "—" : ip);
+    }
+
+    // ------------------------------------------------------------ погода в часах
+
+    /** Сеть для погоды — отдельный поток, колбэк на главный. */
+    private static final java.util.concurrent.ExecutorService NET =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "tvQaGPL-Net");
+                t.setDaemon(true);
+                return t;
+            });
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    /** Последняя температура из wttr.in («+3°C») для {weather.temp} и часов. */
+    private static volatile String cachedWeather = "";
+
+    static String cachedWeather() {
+        return cachedWeather;
+    }
+
+    /** Перечитать погоду для открытых часов (после /api/clock?city=). */
+    public static void refreshClockWeather() {
+        RemapService s = instance;
+        if (s == null) return;
+        String city = s.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+                .getString("clock_city", "");
+        fetchWeather(city, null);
+    }
+
+    /** Скачать температуру города; результат в cachedWeather и колбэк (главный поток). */
+    static void fetchWeather(String city, java.util.function.Consumer<String> onDone) {
+        if (city == null || city.isEmpty()) {
+            cachedWeather = "";
+            if (onDone != null) MAIN.post(() -> onDone.accept(""));
+            return;
+        }
+        NET.execute(() -> {
+            String t = "";
+            try {
+                java.net.HttpURLConnection cn = (java.net.HttpURLConnection) new java.net.URL(
+                        "https://wttr.in/" + java.net.URLEncoder.encode(city, "UTF-8")
+                                + "?format=%t&m").openConnection();
+                cn.setConnectTimeout(4000);
+                cn.setReadTimeout(4000);
+                java.io.BufferedReader r = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(cn.getInputStream(), "UTF-8"));
+                t = r.readLine();
+                r.close();
+                cn.disconnect();
+            } catch (Exception ignored) {
+                // Нет сети — погода пустая.
+            }
+            cachedWeather = t == null ? "" : t;
+            if (onDone != null) {
+                final String out = cachedWeather;
+                MAIN.post(() -> onDone.accept(out));
+            }
+        });
     }
 
     // ------------------------------------------------------------------ меню
@@ -844,10 +1030,24 @@ public final class RemapService extends AccessibilityService {
         wm.addView(root, lp);
         clockView = root;
 
+        // Погода (wttr.in) под временем, если задан город.
+        final String city = getSharedPreferences("settings", MODE_PRIVATE)
+                .getString("clock_city", "");
+        final TextView[] weatherBox = new TextView[1];
+        if (!city.isEmpty()) {
+            weatherBox[0] = new TextView(this);
+            weatherBox[0].setTextSize(28);
+            weatherBox[0].setTextColor(0xFFC9C4DE);
+            weatherBox[0].setGravity(android.view.Gravity.CENTER);
+            root.addView(weatherBox[0]);
+            fetchWeather(city, null);
+        }
+
         java.text.DateFormat df =
                 new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault());
         clockTicker = () -> {
             time.setText(df.format(new java.util.Date()));
+            if (weatherBox[0] != null) weatherBox[0].setText(cachedWeather);
             handler.postDelayed(clockTicker, 1000);
         };
         clockTicker.run();

@@ -24,6 +24,7 @@ import android.media.session.MediaSessionManager;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
 import android.os.Build;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Display;
 import android.view.WindowManager;
@@ -64,6 +65,8 @@ public final class Vars {
             "lock.active", "recorder.active",
             "tvqa.mapping_enabled", "tvqa.macros_enabled", "tvqa.service_running", "tvqa.ignoring",
             "adb.connected", "adb.backend", "sleep_timer.active", "sleep_timer.remaining",
+            "sys.ram_percent", "sys.ram_used_mb", "sys.ram_total_mb", "sys.cpu_load",
+            "weather.temp",
     };
 
     private Vars() {
@@ -238,6 +241,7 @@ public final class Vars {
             case "overlay.menu_open":
                 return String.valueOf(RemapService.panelOn());
             case "overlay.night_mode":
+                return RemapService.nightOn() ? "on" : "off";
             case "overlay.screen_off":
             case "overlay.web_widget":
                 return "off";
@@ -262,6 +266,21 @@ public final class Vars {
             }
             case "sleep_timer.remaining":
                 return String.valueOf(Math.max(0, SleepTimer.fireAt(c) - System.currentTimeMillis()));
+            case "sys.ram_percent": {
+                long[] m = memInfo();
+                if (m[1] == 0) return "";
+                return String.valueOf((m[1] - m[0]) * 100 / m[1]);
+            }
+            case "sys.ram_used_mb": {
+                long[] m = memInfo();
+                return String.valueOf((m[1] - m[0]) / 1024);
+            }
+            case "sys.ram_total_mb":
+                return String.valueOf(memInfo()[1] / 1024);
+            case "sys.cpu_load":
+                return String.valueOf(cpuLoad());
+            case "weather.temp":
+                return RemapService.cachedWeather();
             case "app.installed":
                 if (arg == null) return null;
                 try {
@@ -334,6 +353,58 @@ public final class Vars {
             // Слушатель уведомлений не включён — сессии недоступны.
         }
         return out;
+    }
+
+    /** /proc/meminfo: {доступно КБ, всего КБ}; сбой — {0,0}. */
+    private static long[] memInfo() {
+        try {
+            java.util.Scanner sc = new java.util.Scanner(new java.io.File("/proc/meminfo"));
+            long total = 0, avail = 0;
+            while (sc.hasNextLine()) {
+                String line = sc.nextLine();
+                if (line.startsWith("MemTotal:")) {
+                    total = Long.parseLong(line.replaceAll("[^0-9]", ""));
+                } else if (line.startsWith("MemAvailable:")) {
+                    avail = Long.parseLong(line.replaceAll("[^0-9]", ""));
+                    break;
+                }
+            }
+            sc.close();
+            return new long[]{avail, total};
+        } catch (Exception e) {
+            return new long[]{0, 0};
+        }
+    }
+
+    /** Загрузка CPU, %: разница /proc/stat между двумя замерами через 200 мс. */
+    private static long cpuLoad() {
+        try {
+            long[] a = statCpu();
+            SystemClock.sleep(200);
+            long[] b = statCpu();
+            long busy = (b[0] - a[0]) - (b[1] - a[1]);
+            long total = b[0] - a[0];
+            return total <= 0 ? 0 : Math.min(100, busy * 100 / total);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** /proc/stat первая строка cpu: {все поля суммой, idle}. */
+    private static long[] statCpu() throws Exception {
+        java.io.BufferedReader r = new java.io.BufferedReader(
+                new java.io.FileReader("/proc/stat"));
+        String line = r.readLine();
+        r.close();
+        long total = 0;
+        String[] parts = line.trim().split("\\s+");
+        long idle = 0;
+        for (int i = 1; i < parts.length; i++) {
+            long n = Long.parseLong(parts[i]);
+            total += n;
+            if (i == 4) idle = n;
+        }
+        return new long[]{total, idle};
     }
 
     /** Состояние воспроизведения пакета: playing / paused / stopped. */

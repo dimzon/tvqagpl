@@ -321,6 +321,8 @@ public final class HttpApiServer {
                 return actionTest(q);
             case "/api/test-mapping":
                 return testMapping(q);
+            case "/api/clock":
+                return clockCity(q);
             case "/api/vars":
                 return varsJson();
             case "/api/var/set":
@@ -585,6 +587,23 @@ public final class HttpApiServer {
             }
         }
         return new Response(503, "application/json", "{\"error\":\"service_not_running\"}");
+    }
+
+    /** /api/clock?city= — город wttr.in для часов (пусто — без погоды). */
+    private Response clockCity(Map<String, String> q) {
+        SharedPreferences p = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        String city = q.get("city");
+        p.edit().putString("clock_city", city != null ? city : "").apply();
+        if (RemapService.peek() != null) {
+            RemapService.refreshClockWeather();
+        }
+        JSONObject o = new JSONObject();
+        try {
+            o.put("city", city != null ? city : "");
+            o.put("temp", RemapService.cachedWeather());
+        } catch (Exception ignored) {
+        }
+        return new Response(200, "application/json", o.toString());
     }
 
     /** /api/actions — реестр именованных действий (имя → спека). */
