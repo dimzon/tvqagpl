@@ -49,6 +49,23 @@ public final class Shell {
         }
     }
 
+    /** su -c команда с захватом stdout; null — не удалось. */
+    public static String suOut(String command) {
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", command});
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            java.io.InputStream in = p.getInputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            in.close();
+            p.waitFor();
+            return new String(out.toByteArray(), "UTF-8");
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** am start по интенту: работает из фона на root-боксах (канал tvQA). */
     public static boolean launchIntent(Context c, Intent intent) {
         if (!available(c)) return false;

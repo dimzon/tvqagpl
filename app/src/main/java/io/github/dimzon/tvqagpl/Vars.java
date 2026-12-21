@@ -336,6 +336,14 @@ public final class Vars {
         return out;
     }
 
+    /** Состояние воспроизведения пакета: playing / paused / stopped. */
+    public static String playbackStateFor(Context c, String pkg) {
+        for (String[] one : mediaAll(c)) {
+            if (one[1].equals(pkg)) return one[0];
+        }
+        return "stopped";
+    }
+
     private static int stream(String name) {
         switch (name) {
             case "music":

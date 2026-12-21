@@ -185,7 +185,11 @@ public final class HttpApiServer {
             case "/api/mappings":
                 return mappingsJson();
             case "/api/mapping/set":
-                return mappingSet(q);
+                return mappingSet(q, false);
+            case "/api/mapping/add":
+                return mappingSet(q, true);
+            case "/api/mapping/delete":
+                return mappingDelete(q);
             case "/api/test-action":
                 return testAction(q);
             case "/api/vars":
@@ -275,10 +279,21 @@ public final class HttpApiServer {
                 o.put("keycode", e.getKey());
                 o.put("name", KeyCatalog.label(e.getKey()));
                 JSONObject ps = new JSONObject();
-                Mappings.Presses p = e.getValue();
-                if (p.click != null) ps.put("click", p.click.spec());
-                if (p.longPress != null) ps.put("long", p.longPress.spec());
-                if (p.doublePress != null) ps.put("double", p.doublePress.spec());
+                for (Map.Entry<String, Mappings.Press> kind : KINDS.entrySet()) {
+                    java.util.List<Mappings.Entry> list =
+                            Mappings.entries(context, e.getKey(), kind.getValue());
+                    if (list.isEmpty()) continue;
+                    JSONArray items = new JSONArray();
+                    try {
+                        for (Mappings.Entry en : list) {
+                            JSONObject it = en.json();
+                            it.put("title", MappingAction.parse(en.spec).title(context));
+                            items.put(it);
+                        }
+                        ps.put(kind.getKey(), items);
+                    } catch (Exception ignored) {
+                    }
+                }
                 o.put("presses", ps);
                 arr.put(o);
             }
@@ -289,27 +304,121 @@ public final class HttpApiServer {
 
     /** HTTP-редактирование: /api/mapping/set?keycode=&press=click|long|double&action=|app=|spec= ; press=none удаляет. */
     private Response mappingSet(Map<String, String> q) {
+        return mappingSet(q, false);
+    }
+
+    /**
+     * /api/mapping/set — заменяет все записи вида нажатия одной без ограничителей;
+     * /api/mapping/add — добавляет запись (index= заменяет существующую) с
+     * ограничителями: app= (пакет), app_state=fg|bg, play_pkg=, play_state=
+     * (playing|paused|stopped), enabled=0|1.
+     */
+    private Response mappingSet(Map<String, String> q, boolean add) {
         String keyStr = q.get("keycode");
         int keycode;
         try {
             keycode = Integer.parseInt(keyStr == null ? "" : keyStr.trim());
         } catch (NumberFormatException e) {
-            return new Response(400, "application/json", "{\"error\":\"bad_keycode\"}");
+            return err(400, "bad_keycode");
         }
         String pressStr = q.getOrDefault("press", "click");
-        Mappings.Press press = "long".equals(pressStr) ? Mappings.Press.LONG
-                : "double".equals(pressStr) ? Mappings.Press.DOUBLE : Mappings.Press.CLICK;
         if ("none".equals(pressStr)) {
             Mappings.removeAll(context, keycode);
             return new Response(200, "text/plain", "removed");
         }
+        Mappings.Press press = "long".equals(pressStr) ? Mappings.Press.LONG
+                : "double".equals(pressStr) ? Mappings.Press.DOUBLE : Mappings.Press.CLICK;
         String spec = q.get("action") != null ? q.get("action")
                 : q.get("app") != null ? MappingAction.APP_PREFIX + q.get("app")
                 : q.get("spec");
+        // set/add с index= правит одну запись (можно только ограничители или Enabled).
+        if (add || q.containsKey("index")) {
+            // В add спеку можно не давать — правим только ограничители/Enabled.
+            Mappings.Entry e;
+            Integer index = null;
+            String idxStr = q.get("index");
+            if (idxStr != null) {
+                try {
+                    index = Integer.parseInt(idxStr.trim());
+                } catch (NumberFormatException ex) {
+                    return err(400, "bad_index");
+                }
+                java.util.List<Mappings.Entry> list = Mappings.entries(context, keycode, press);
+                if (index < 0 || index >= list.size()) return err(400, "bad_index");
+                Mappings.Entry old = list.get(index);
+                e = newEntry(old.spec, q);
+                if (e == null) return err(400, "bad_constraint");
+                e.enabled = on(q, "enabled") || (q.get("enabled") == null && old.enabled);
+                // Неупомянутые поля ограничителей сохраняются (правка только
+                // play_state не должна терять пакет и наоборот).
+                if (q.get("app") == null) {
+                    e.appPkg = old.appPkg;
+                    e.appFg = old.appFg;
+                }
+                if (q.get("play_pkg") == null) {
+                    e.playPkg = old.playPkg;
+                    if (q.get("play_state") == null) e.playState = old.playState;
+                }
+            } else {
+                e = newEntry(spec, q);
+                if (e == null) return err(400, "missing_spec");
+            }
+            int at = Mappings.putEntry(context, keycode, press, e, index);
+            return new Response(200, "text/plain", "index=" + at);
+        }
         if (spec == null || spec.isEmpty()) {
-            return new Response(400, "application/json", "{\"error\":\"missing_spec\"}");
+            return err(400, "missing_spec");
         }
         Mappings.put(context, keycode, press, MappingAction.parse(spec));
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** Запись из параметров ограничителей; null — спека пуста или параметры битые. */
+    private Mappings.Entry newEntry(String spec, Map<String, String> q) {
+        if (spec == null || spec.isEmpty()) return null;
+        Mappings.Entry e = new Mappings.Entry(spec);
+        e.enabled = !q.containsKey("enabled") || on(q, "enabled");
+        String app = q.get("app");
+        if (app != null && !app.isEmpty()) {
+            e.appPkg = app;
+            String state = q.getOrDefault("app_state", "fg");
+            if (!"fg".equals(state) && !"bg".equals(state)) return null;
+            e.appFg = "fg".equals(state);
+        }
+        String play = q.get("play_pkg");
+        if (play != null && !play.isEmpty()) {
+            e.playPkg = play;
+            if (q.get("play_state") == null) e.playState = "playing";
+        }
+        String ps = q.get("play_state");
+        if (ps != null) {
+            if (!"playing".equals(ps) && !"paused".equals(ps) && !"stopped".equals(ps)) return null;
+            e.playState = ps;
+        }
+        return e;
+    }
+
+    /** /api/mapping/delete?keycode=&press=&index= — запись по индексу или все. */
+    private Response mappingDelete(Map<String, String> q) {
+        int keycode;
+        try {
+            keycode = Integer.parseInt(q.getOrDefault("keycode", "").trim());
+        } catch (NumberFormatException e) {
+            return err(400, "bad_keycode");
+        }
+        String pressStr = q.getOrDefault("press", "click");
+        Mappings.Press press = "long".equals(pressStr) ? Mappings.Press.LONG
+                : "double".equals(pressStr) ? Mappings.Press.DOUBLE : Mappings.Press.CLICK;
+        Integer index = null;
+        String idxStr = q.get("index");
+        if (idxStr != null) {
+            try {
+                index = Integer.parseInt(idxStr.trim());
+            } catch (NumberFormatException e) {
+                return err(400, "bad_index");
+            }
+        }
+        Mappings.removeEntry(context, keycode, press, index);
         return new Response(200, "text/plain", "ok");
     }
 
@@ -746,6 +855,14 @@ public final class HttpApiServer {
             return err(400, "bad_number");
         }
         return mouseInfo();
+    }
+
+    private static final Map<String, Mappings.Press> KINDS = new java.util.HashMap<>();
+
+    static {
+        KINDS.put("click", Mappings.Press.CLICK);
+        KINDS.put("long", Mappings.Press.LONG);
+        KINDS.put("double", Mappings.Press.DOUBLE);
     }
 
     private static boolean on(Map<String, String> q, String k) {

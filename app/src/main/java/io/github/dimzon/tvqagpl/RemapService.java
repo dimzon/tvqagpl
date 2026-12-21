@@ -101,6 +101,7 @@ public final class RemapService extends AccessibilityService {
         mouse = new MouseMode(this);
         Log.d("tvQaGPL", "connected");
         startGeteventIfNeeded();
+        seedForeground();
         // HTTP API поднимаем, если пользователь включал его кнопкой.
         if (getSharedPreferences("settings", MODE_PRIVATE).getBoolean("http_enabled", false)) {
             try {
@@ -397,27 +398,30 @@ public final class RemapService extends AccessibilityService {
     /** Машина нажатий; true — кнопка имеет назначения и событие поглощено. */
     private boolean handleMappedKey(int code, KeyEvent event) {
         PressState st = presses.get(code);
-        Mappings.Presses acts = st != null ? st.actions : null;
-        if (acts == null) {
-            acts = new Mappings.Presses();
-            acts.click = Mappings.get(this, code, Mappings.Press.CLICK);
-            acts.longPress = Mappings.get(this, code, Mappings.Press.LONG);
-            acts.doublePress = Mappings.get(this, code, Mappings.Press.DOUBLE);
-            if (acts.click == null && acts.longPress == null && acts.doublePress == null) {
-                return false; // кнопка без назначений — проходит в систему
-            }
+        // Живые назначения: выключенные записи и записи с невыполненными
+        // ограничителями не считаются — кнопка тогда проходит в систему.
+        Mappings.Presses acts = Mappings.resolvePresses(this, code);
+        if (acts.click == null && acts.longPress == null && acts.doublePress == null) {
+            // Действующих назначений нет. Если машина успела увидеть DOWN,
+            // UP поглощаем, чтобы не отдать системе обрывок нажатия.
+            if (st != null) resetPress(code, st);
+            return false;
+        }
+        if (st == null) {
             st = new PressState();
-            st.actions = acts;
             presses.put(code, st);
         }
+        st.actions = acts;
 
         switch (event.getAction()) {
             case KeyEvent.ACTION_DOWN:
                 if (event.getRepeatCount() > 0) {
                     // Авторепит ключа: при удержании «долгого» повторяем долгое,
                     // для чисто короткого репит выполняет короткое.
-                    if (st.longFired) fire(code, acts.longPress);
-                    else if (acts.longPress == null && !st.clickPending) fire(code, acts.click);
+                    if (st.longFired) fire(code, resolve(code, Mappings.Press.LONG));
+                    else if (acts.longPress == null && !st.clickPending) {
+                        fire(code, resolve(code, Mappings.Press.CLICK));
+                    }
                     return true;
                 }
                 st.downSeen = true;
@@ -451,7 +455,7 @@ public final class RemapService extends AccessibilityService {
         if (acts.longPress != null) {
             Runnable longFire = () -> {
                 st.longFired = true;
-                fire(code, acts.longPress);
+                fire(code, resolve(code, Mappings.Press.LONG));
             };
             st.timer = longFire;
             handler.postDelayed(longFire, Mappings.longMs(this));
@@ -471,14 +475,14 @@ public final class RemapService extends AccessibilityService {
         if (st.doubleArmed) {
             // Второе короткое завершилось: выполняем двойное.
             st.doubleArmed = false;
-            fire(code, acts.doublePress);
+            fire(code, resolve(code, Mappings.Press.DOUBLE));
             resetPress(code, st);
             return;
         }
         if (st.clickPending) {
             // Короткое отложено в ожидании двойного: ждём окно.
             Runnable clickFire = () -> {
-                if (st.clickPending) fire(code, acts.click);
+                if (st.clickPending) fire(code, resolve(code, Mappings.Press.CLICK));
                 resetPress(code, st);
             };
             st.timer = clickFire;
@@ -490,15 +494,20 @@ public final class RemapService extends AccessibilityService {
             st.clickPending = true;
             st.doubleArmed = true;
             Runnable clickFire = () -> {
-                if (st.clickPending) fire(code, acts.click);
+                if (st.clickPending) fire(code, resolve(code, Mappings.Press.CLICK));
                 resetPress(code, st);
             };
             st.timer = clickFire;
             handler.postDelayed(clickFire, Mappings.doubleMs(this));
             return;
         }
-        fire(code, acts.click);
+        fire(code, resolve(code, Mappings.Press.CLICK));
         resetPress(code, st);
+    }
+
+    /** Действие в момент срабатывания (ограничители могли измениться). */
+    private MappingAction resolve(int code, Mappings.Press press) {
+        return Mappings.resolve(this, code, press);
     }
 
     /** Исполнить назначение кнопки (курсор запоминает, какая кнопка его открыла). */
@@ -553,6 +562,35 @@ public final class RemapService extends AccessibilityService {
     static boolean panelOn() {
         RemapService s = instance;
         return s != null && s.panelView != null;
+    }
+
+    /**
+     * Посев переднего приложения при подключении: пока не было смены окон,
+     * события не приходят, а ограничителям назначений нужна текущая активность.
+     * На root — из dumpsys activity; иначе пусто до первого события.
+     */
+    private void seedForeground() {
+        handler.post(() -> {
+            try {
+                if (!fgPackage.isEmpty()) return;
+                String out = Shell.suOut("dumpsys activity activities | grep mResumedActivity");
+                if (out == null) return;
+                // ...ActivityRecord{8d5b0e2 u0 пакет/класс t123}
+                int u0 = out.indexOf(" u0 ");
+                if (u0 < 0) return;
+                int start = u0 + 4;
+                int end = start;
+                while (end < out.length() && out.charAt(end) != ' '
+                        && out.charAt(end) != '}') end++;
+                int slash = out.indexOf('/', start);
+                if (slash < 0 || slash >= end) return;
+                prevPackage = fgPackage;
+                fgPackage = out.substring(start, slash);
+                fgActivity = out.substring(slash + 1, end);
+            } catch (Exception e) {
+                Log.d(TAG, "seedForeground: " + e);
+            }
+        });
     }
 
     @Override
