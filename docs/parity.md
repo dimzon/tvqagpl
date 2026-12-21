@@ -50,7 +50,7 @@ input_events, web_widgets).
 | Swipes (standalone действия) | ✅ | SWIPE_UP/DOWN/LEFT/RIGHT (полноэкранный `input swipe`) + HTTP `/swipe` |
 | Keycode-эмуляция (произвольный код, leankey/ADB) | ✅ | KeyEvents, `/keyevent` (action/long/repeat/meta); adb-фолбэк |
 | Cursor (toggle/open/close/координаты) | ✅ | MouseMode, MOUSE/MOUSE_ON/MOUSE_OFF/MOUSE_PICK; док actions__features |
-| Bluetooth manager | ❌ | нет BT на стенде (док custom__bt_audio_device) |
+| Bluetooth manager | ❌ | BT-адаптер включён, но нет спаренных устройств для проверки; код (BtAction через BluetoothProfile proxy + reflection connect/disconnect) написан, но закоммичен не будет без живого теста |
 | Sleep timer (диалог с пульта, countdown, звук, тип действия, стоп-по-медиа, свои значения) | 🟡 | SleepTimer: пресеты 1/5/15/30/60 мин + AlarmManager + SLEEP; диалога/звука/типов действия/триггера «медиа остановилось» нет; док settings__timer |
 | Record video (диалог, индикатор, разрешение) | 🟡 | REC_START/REC_STOP (root screenrecord, 180 с — лимит боксов); диалога/разрешения нет |
 | Dock with applications | 🟡 | DOCK — полоса снизу с первыми 8 приложениями, D-pad/OK/BACK (проверено); настроек дока (dark/прозрачность/скрытые/сортировка/long-press) нет |
@@ -81,7 +81,7 @@ input_events, web_widgets).
 | HTTP Request (GET/POST/PUT/PATCH/DELETE, заголовки, тело) | ✅ | HttpReq; доп. методы 3.5.0 покрыты |
 | TCP command | ✅ | TCP:host:port\npayload |
 | Input event (click/long/double/down/up, повторы, модификаторы, на удалённое устройство) | ✅ | KeyEvents, KEY:…; док custom__input_event |
-| Bluetooth audio device action | ❌ | нет BT на стенде |
+| Bluetooth audio device action | ❌ | BT-адаптер ON (40:AA:56:32:FC:9D Model-X3), но спаренных устройств нет (bond list пуст). Код написан (BtAction.java, A2DP+HEADSET profile proxy), не закоммичен без живого теста. Нужно: BT-колонка в режиме pairing |
 | Web Widget Overlay (URL; ZIP/локальные файлы — нет) | 🟡 | WW:<url> (WebView, JS, cleartext); ZIP/локальные файлы нет |
 | Shortcuts (лейблы приложений) | ❌ | ShortcutManager API 25+, нет проверяемых приложений |
 | Delays | ✅ | шаг {"sleep":мс} макроса |
