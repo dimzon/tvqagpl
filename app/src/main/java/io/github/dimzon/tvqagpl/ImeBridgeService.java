@@ -157,6 +157,23 @@ public final class ImeBridgeService extends InputMethodService {
         }
     }
 
+    /**
+     * Событие клавиши в сфокусированное приложение: action (ACTION_DOWN/UP), повторы
+     * и модификаторы. Как {@link #typeText}: при необходимости мост сам становится
+     * текущим (нужен root) и держится HOLD_MS после последней заявки.
+     */
+    public static Outcome sendKeyEvent(Context c, int action, int keycode, int meta, int repeat) {
+        synchronized (LOCK) {
+            if (alive() == null && !ensureBridge(c)) return Outcome.NO_IME;
+            ImeBridgeService svc = alive();
+            if (svc == null) return Outcome.NO_IME;
+            Outcome r = svc.run(ic -> ic.sendKeyEvent(new KeyEvent(0, SystemClock.uptimeMillis(),
+                    action, keycode, repeat, meta)), false);
+            if (restoreTo != null) scheduleRestore();
+            return r;
+        }
+    }
+
     /** Сделать мост текущим методом ввода надолго (нужен root); прежний запоминается. */
     public static boolean select(Context c) {
         synchronized (LOCK) {

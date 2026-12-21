@@ -188,6 +188,12 @@ public final class HttpApiServer {
                 return mappingSet(q);
             case "/api/test-action":
                 return testAction(q);
+            case "/api/vars":
+                return varsJson();
+            case "/api/var/set":
+                return varSet(q);
+            case "/api/var/delete":
+                return varDelete(q);
             case "/api/settings":
                 return settings(q);
             case "/api/macros":
@@ -511,6 +517,14 @@ public final class HttpApiServer {
             return err(400, "bad_keycode");
         }
         boolean forceIme = "ime".equals(q.get("via"));
+        // Вид нажатия (action / long / repeat / meta) — через машину действия «Input event».
+        if (!forceIme && RemapService.isRunning() && (q.containsKey("action") || q.containsKey("long")
+                || q.containsKey("repeat") || q.containsKey("meta"))) {
+            KeyEvents k = KeyEvents.parse(keyeventSpec(q, keycode));
+            if (k == null) return err(400, "bad_keyevent");
+            return k.run(RemapService.peekInstance()) ? new Response(200, "text/plain", "ok")
+                    : err(503, "inject_failed");
+        }
         if (!forceIme && RemapService.isRunning() && RemapService.performKeycode(context, keycode)) {
             return new Response(200, "text/plain", "ok");
         }
@@ -529,6 +543,49 @@ public final class HttpApiServer {
             default:
                 return err(503, "ime_not_enabled");
         }
+    }
+
+    /** Спека Input event из параметров легаси /keyevent: action=0 DOWN | 1 UP, long, repeat, meta. */
+    private static String keyeventSpec(Map<String, String> q, int keycode) {
+        StringBuilder sb = new StringBuilder(String.valueOf(keycode));
+        if (on(q, "long")) {
+            sb.append(",long");
+        } else if (q.containsKey("action")) {
+            String a = q.get("action").trim();
+            if (!"0".equals(a) && !"1".equals(a)) return null;
+            sb.append("0".equals(a) ? ",down" : ",up");
+        }
+        if (q.containsKey("repeat")) sb.append(',').append(q.get("repeat").trim());
+        if (q.containsKey("meta")) sb.append(",meta=").append(q.get("meta").trim());
+        return sb.toString();
+    }
+
+    /** /api/vars — встроенные переменные с живыми значениями и глобальные переменные. */
+    private Response varsJson() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("builtins", new JSONObject(Vars.builtins(context)));
+            o.put("globals", new JSONObject(Vars.globals(context)));
+        } catch (Exception ignored) {
+        }
+        return new Response(200, "application/json", o.toString());
+    }
+
+    /** /api/var/set?name=&value= — глобальная переменная (имя: буквы, цифры, _). */
+    private Response varSet(Map<String, String> q) {
+        String name = q.get("name");
+        if (name == null || !name.matches("[A-Za-z0-9_]+")) return err(400, "bad_name");
+        String value = q.get("value");
+        Vars.setGlobal(context, name, value != null ? value : "");
+        return varsJson();
+    }
+
+    /** /api/var/delete?name= — удалить глобальную переменную. */
+    private Response varDelete(Map<String, String> q) {
+        String name = q.get("name");
+        if (name == null || name.isEmpty()) return err(400, "bad_name");
+        Vars.deleteGlobal(context, name);
+        return varsJson();
     }
 
     private Response task(Map<String, String> q) {

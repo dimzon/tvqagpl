@@ -34,8 +34,11 @@ import java.util.concurrent.Executors;
  * Назначаемое действие: безликое {@link Action}, запуск приложения
  * («APP:<package>»), макрос («MACRO:<имя>») или интеграция:
  * «ADB:<команда>» (su sh), «TCP:<host:port>\n<payload>», «INTENT:<json>»
- * {a:action, p:package, d:data, e:{key:value}} — payload-виды кодируются
- * URLEncoder, чтобы не конфликтовать с разделителем спеки.
+ * {a:action, p:package, d:data, e:{key:value}}, «TAP:[заголовок|]x,y[,long]» — тап
+ * по экрану, «KEY:[host[:port]|]код[,вид][,повторы][,alt|ctrl|shift|meta]» —
+ * input event, «HTTP:» + строки {метод, URL, заголовки, тело} — исходящий запрос.
+ * Payload-виды кодируются URLEncoder, чтобы не конфликтовать с разделителем спеки;
+ * в тексте ADB/TCP/KEY/HTTP подставляются {переменные} ({@link Vars}).
  */
 public final class MappingAction {
     public static final String APP_PREFIX = "APP:";
@@ -43,9 +46,12 @@ public final class MappingAction {
     public static final String ADB_PREFIX = "ADB:";
     public static final String TCP_PREFIX = "TCP:";
     public static final String INTENT_PREFIX = "INTENT:";
+    public static final String TAP_PREFIX = "TAP:";
+    public static final String KEY_PREFIX = "KEY:";
+    public static final String HTTP_PREFIX = "HTTP:";
 
-    /** Сеть (TCP/долгий ADB) — только с фонового потока. */
-    private static final ExecutorService IO = Executors.newSingleThreadExecutor();
+    /** Сеть, HTTP, инжект с паузами — только с фонового потока. */
+    static final ExecutorService IO = Executors.newSingleThreadExecutor();
 
     /** Безликое действие; null для остальных видов. */
     public final Action action;
@@ -61,9 +67,18 @@ public final class MappingAction {
     public final String tcpPayload;
     /** JSON-описание интента для вида INTENT; null для прочих. */
     public final JSONObject intentSpec;
+    /** Тап по экрану: {x, y, долгий (0/1)}; null для прочих видов. */
+    public final int[] tap;
+    /** Заголовок тапа для списков; null — стандартный. */
+    public final String tapTitle;
+    /** Input event; null для прочих видов. */
+    public final KeyEvents key;
+    /** HTTP-запрос; null для прочих видов. */
+    public final HttpReq http;
 
     private MappingAction(Action action, String appPackage, String macroName,
-            String adbCommand, String tcpTarget, String tcpPayload, JSONObject intentSpec) {
+            String adbCommand, String tcpTarget, String tcpPayload, JSONObject intentSpec,
+            int[] tap, String tapTitle, KeyEvents key, HttpReq http) {
         this.action = action;
         this.appPackage = appPackage;
         this.macroName = macroName;
@@ -71,30 +86,57 @@ public final class MappingAction {
         this.tcpTarget = tcpTarget;
         this.tcpPayload = tcpPayload;
         this.intentSpec = intentSpec;
+        this.tap = tap;
+        this.tapTitle = tapTitle;
+        this.key = key;
+        this.http = http;
+    }
+
+    /** Виды без дополнительного разбора. */
+    private static MappingAction plain(Action action, String appPackage, String macroName,
+            String adbCommand, String tcpTarget, String tcpPayload, JSONObject intentSpec) {
+        return new MappingAction(action, appPackage, macroName, adbCommand, tcpTarget, tcpPayload,
+                intentSpec, null, null, null, null);
+    }
+
+    public static MappingAction tap(String title, int x, int y, boolean longClick) {
+        return new MappingAction(null, null, null, null, null, null, null,
+                new int[]{x, y, longClick ? 1 : 0}, title == null || title.isEmpty() ? null : title,
+                null, null);
+    }
+
+    public static MappingAction key(KeyEvents k) {
+        return k == null ? of(Action.NONE)
+                : new MappingAction(null, null, null, null, null, null, null, null, null, k, null);
+    }
+
+    public static MappingAction http(HttpReq r) {
+        return r == null ? of(Action.NONE)
+                : new MappingAction(null, null, null, null, null, null, null, null, null, null, r);
     }
 
     public static MappingAction of(Action action) {
-        return new MappingAction(action, null, null, null, null, null, null);
+        return plain(action, null, null, null, null, null, null);
     }
 
     public static MappingAction app(String packageName) {
-        return new MappingAction(null, packageName, null, null, null, null, null);
+        return plain(null, packageName, null, null, null, null, null);
     }
 
     public static MappingAction macro(String name) {
-        return new MappingAction(null, null, name, null, null, null, null);
+        return plain(null, null, name, null, null, null, null);
     }
 
     public static MappingAction adb(String command) {
-        return new MappingAction(null, null, null, command, null, null, null);
+        return plain(null, null, null, command, null, null, null);
     }
 
     public static MappingAction tcp(String target, String payload) {
-        return new MappingAction(null, null, null, null, target, payload, null);
+        return plain(null, null, null, null, target, payload, null);
     }
 
     public static MappingAction intent(JSONObject spec) {
-        return new MappingAction(null, null, null, null, null, null, spec);
+        return plain(null, null, null, null, null, null, spec);
     }
 
     private static String enc(String s) {
@@ -130,7 +172,32 @@ public final class MappingAction {
                 return of(Action.NONE);
             }
         }
+        if (spec.startsWith(TAP_PREFIX)) {
+            return parseTap(dec(spec.substring(TAP_PREFIX.length())));
+        }
+        if (spec.startsWith(KEY_PREFIX)) return key(KeyEvents.parse(dec(spec.substring(KEY_PREFIX.length()))));
+        if (spec.startsWith(HTTP_PREFIX)) return http(HttpReq.parse(dec(spec.substring(HTTP_PREFIX.length()))));
         return of(Action.parse(spec));
+    }
+
+    /** Тап: «[заголовок|]x,y[,long]». */
+    private static MappingAction parseTap(String payload) {
+        String title = null;
+        int bar = payload.indexOf('|');
+        if (bar >= 0) {
+            title = payload.substring(0, bar).trim();
+            payload = payload.substring(bar + 1);
+        }
+        String[] p = payload.trim().split(",");
+        if (p.length < 2) return of(Action.NONE);
+        try {
+            int x = Integer.parseInt(p[0].trim());
+            int y = Integer.parseInt(p[1].trim());
+            boolean longClick = p.length > 2 && ("long".equals(p[2].trim()) || "1".equals(p[2].trim()));
+            return tap(title, x, y, longClick);
+        } catch (NumberFormatException e) {
+            return of(Action.NONE);
+        }
     }
 
     /** Строка-спека для сохранения. */
@@ -140,6 +207,12 @@ public final class MappingAction {
         if (adbCommand != null) return ADB_PREFIX + enc(adbCommand);
         if (tcpTarget != null) return TCP_PREFIX + enc(tcpTarget + "\n" + tcpPayload);
         if (intentSpec != null) return INTENT_PREFIX + enc(intentSpec.toString());
+        if (tap != null) {
+            return TAP_PREFIX + enc((tapTitle != null ? tapTitle + "|" : "") + tap[0] + "," + tap[1]
+                    + (tap[2] != 0 ? ",long" : ""));
+        }
+        if (key != null) return KEY_PREFIX + enc(key.spec());
+        if (http != null) return HTTP_PREFIX + enc(http.spec());
         return action.name();
     }
 
@@ -150,6 +223,12 @@ public final class MappingAction {
         if (adbCommand != null) return "ADB: " + adbCommand;
         if (tcpTarget != null) return "TCP: " + tcpTarget;
         if (intentSpec != null) return "Intent: " + intentSpec.optString("a", "?");
+        if (tap != null) {
+            return tapTitle != null ? tapTitle
+                    : "Тап: " + tap[0] + ", " + tap[1] + (tap[2] != 0 ? " (долгий)" : "");
+        }
+        if (key != null) return key.title();
+        if (http != null) return http.title();
         return "Приложение: " + AppLauncher.labelOf(c, appPackage);
     }
 
@@ -157,7 +236,8 @@ public final class MappingAction {
     public boolean hasEffect() {
         return action != null && action != Action.NONE
                 || appPackage != null || macroName != null
-                || adbCommand != null || tcpTarget != null || intentSpec != null;
+                || adbCommand != null || tcpTarget != null || intentSpec != null
+                || tap != null || key != null || http != null;
     }
 
     /** Выполняет действие силами службы спецвозможностей. */
@@ -171,17 +251,29 @@ public final class MappingAction {
             return;
         }
         if (adbCommand != null) {
-            Shell.su(adbCommand);
+            Shell.su(Vars.expand(svc, adbCommand));
             return;
         }
         if (tcpTarget != null) {
-            final String target = tcpTarget;
-            final String payload = tcpPayload;
+            final String target = Vars.expand(svc, tcpTarget);
+            final String payload = Vars.expand(svc, tcpPayload);
             IO.execute(() -> sendTcp(target, payload));
             return;
         }
         if (intentSpec != null) {
             RemapService.launch(svc, intentFromSpec(intentSpec));
+            return;
+        }
+        if (tap != null) {
+            RemapService.touch(tap[0], tap[1], tap[2] != 0);
+            return;
+        }
+        if (key != null) {
+            key.run(svc);
+            return;
+        }
+        if (http != null) {
+            http.run(svc);
             return;
         }
         Intent launch = AppLauncher.launchIntentForPackage(svc, appPackage);

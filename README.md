@@ -12,7 +12,7 @@
 (эндпоинты, форматы) для совместимости. Любой транскрипт декомпила в этот репозиторий
 запрещён — это превратило бы GPL-проект в производное произведение чужого кода.
 
-## Что уже умеет (слайсы 1–11, проверено на живом боксе Android 9)
+## Что уже умеет (слайсы 1–12, проверено на живом боксе Android 9)
 
 - **Перехват кнопок пульта** через AccessibilityService (`flagRequestFilterKeyEvents`).
 - **Три вида нажатия** на кнопку: короткое, долгое (500 мс), двойное (окно 300 мс) —
@@ -97,6 +97,38 @@
     — тап по координатам без режима, `/api/mouse-info`, `/api/mouse-settings`
     (input, arrow, speed 1..10, step 5..80, edge_threshold 1..20, swipe_ms 50..200,
     accel, invert, swipe_double, edge_swipe, close_launch, after_power).
+- **Свои действия по спекам** (все виды кодируются в общий формат назначений и
+  макросов; payload-части — URLEncoder):
+  - `TAP:[заголовок|]x,y[,long]` — тап (долгий) по координатам экрана, как
+    «Tap screen» tvQA. Канал — тот же, что у курсора (жесты / su input).
+  - `KEY:[host[:port]|]код[,click|long|double|down|up][,N][,alt|ctrl|shift|meta|meta=M]`
+    — «Input event»: клавиша с видом нажатия, повторами и модификаторами.
+    Каналы: служба (глобальные/медиа/громкость) → `su input keyevent`
+    (только click) → IME-мост (раздельные DOWN/UP, удержание, модификаторы —
+    доходят до приложений, но мимо фильтра самой службы, как у tvQA).
+    `host[:port]|` — отправка на удалённое устройство с tvQA/tvQaGPL по его
+    легаси-HTTP (`/keyevent`).
+  - `HTTP:метод\nURL\nзаголовки\n\nтело` — «HTTP request»: GET/POST/PUT/PATCH/DELETE,
+    заголовки по строке до пустой строки, дальше тело; URL/заголовки/тело понимают
+    `{переменные}`; выполняется в фоне. Plain http:// в LAN разрешён в манифесте.
+  - Макросы принимают шаги `{"spec": "…"}` любого вида (вместе с `sleep` и
+    `action`/`app`): `/api/macro/set?name=&steps=[{"spec":"HTTP:…"},…]`.
+- **Переменные `{имя}`** (по модели «Macros: Variables & Logic» tvQA) —
+  подстановка одним проходом в текст ADB/TCP/KEY/HTTP-действий: локальные
+  переменные выполнения макроса → глобальные (`/api/var/set|delete`, живут
+  в настройках) → встроенные. Встроенные: `{active_package}`,
+  `{active_activity}`, `{previous_package}` (служба следит за сменой окон),
+  `{playback_state}`, `{media_playing_package}`, `{time.hour|minute|hhmm}`,
+  `{date.day_of_week}` (1=Пн…7=Вс), `{date.iso}`, `{screen.state}`,
+  `{wifi.connected}`, `{network.ip}`, `{volume.*}`/`{volume.max.*}`,
+  `{volume.muted}`, `{brightness}`, `{display.refresh_rate|orientation}`,
+  `{device.model}`, `{android.sdk}`, `{locale}`, `{overlay.*}`, `{lock.active}`,
+  `{recorder.active}`, `{tvqa.*}`, `{adb.connected}` (`root` → `{adb.backend}`),
+  `{sleep_timer.active|remaining}`, `{app.installed:<pkg>}`,
+  `{setting.global|system|secure:<ключ>}`, `{random:<min>-<max>}`.
+  Инспектор со живыми значениями: `/api/vars`.
+  - `/keyevent` расширен видами нажатия: `action=0|1` (DOWN/UP), `long=1`,
+    `repeat=N`, `meta=M` — через машину «Input event» (400 на мусор).
 
 ## Заметки по живым боксам
 

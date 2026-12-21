@@ -1,0 +1,373 @@
+/* tvQaGPL — свободный ремаппер кнопок пульта для Android TV.
+ * Copyright (C) 2026 Dmitry Alexandrov
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+package io.github.dimzon.tvqagpl;
+
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.media.AudioManager;
+import android.media.session.MediaSessionManager;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
+import android.os.Build;
+import android.provider.Settings;
+import android.view.Display;
+import android.view.WindowManager;
+
+import java.net.NetworkInterface;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * Подстановка {имя} в тексте действий (ADB, HTTP, TCP, KEY): локальные переменные
+ * текущего выполнения макроса → глобальные (хранятся постоянно) → встроенные.
+ * Один проход, без рекурсии; неизвестное имя остаётся как написано.
+ */
+public final class Vars {
+    private static final String PREFS = "vars_globals";
+
+    /** Локальные переменные текущего выполнения макроса (шаги идут последовательно, один поток). */
+    private static final Map<String, String> LOCAL = new HashMap<>();
+
+    /** Встроенные переменные без параметров — для инспектора {@link #builtins}. */
+    private static final String[] TOKENS = {
+            "active_package", "active_activity", "previous_package",
+            "playback_state", "media_playing_package",
+            "time.hour", "time.minute", "time.hhmm", "date.day_of_week", "date.iso",
+            "screen.state", "wifi.ssid", "wifi.connected", "network.ip", "bt.connected",
+            "volume.music", "volume.max.music", "volume.system", "volume.max.system",
+            "volume.ring", "volume.max.ring", "volume.notification", "volume.max.notification",
+            "volume.alarm", "volume.max.alarm", "volume.voice_call", "volume.max.voice_call",
+            "volume.muted", "brightness", "display.refresh_rate", "display.orientation",
+            "device.model", "android.sdk", "locale",
+            "overlay.cursor", "overlay.clock", "overlay.menu_open", "overlay.night_mode",
+            "overlay.screen_off", "overlay.dock_open", "overlay.dialpad_open", "overlay.web_widget",
+            "lock.active", "recorder.active",
+            "tvqa.mapping_enabled", "tvqa.macros_enabled", "tvqa.service_running", "tvqa.ignoring",
+            "adb.connected", "adb.backend", "sleep_timer.active", "sleep_timer.remaining",
+    };
+
+    private Vars() {
+    }
+
+    /** Подставить {имя}: локальные → глобальные → встроенные; неизвестное остаётся как есть. */
+    public static String expand(Context c, String text) {
+        if (text == null || text.indexOf('{') < 0) return text;
+        StringBuilder out = new StringBuilder();
+        int i = 0;
+        while (true) {
+            int open = text.indexOf('{', i);
+            int close = open < 0 ? -1 : text.indexOf('}', open + 1);
+            if (close < 0) {
+                out.append(text, i, text.length());
+                break;
+            }
+            String v = resolve(c, text.substring(open + 1, close));
+            out.append(text, i, open).append(v != null ? v : text.substring(open, close + 1));
+            i = close + 1;
+        }
+        return out.toString();
+    }
+
+    static String resolve(Context c, String name) {
+        String v = LOCAL.get(name);
+        if (v != null) return v;
+        v = c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(name, null);
+        return v != null ? v : builtin(c, name);
+    }
+
+    public static Map<String, String> globals(Context c) {
+        Map<String, String> out = new TreeMap<>();
+        for (Map.Entry<String, ?> e : c.getApplicationContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE).getAll().entrySet()) {
+            out.put(e.getKey(), String.valueOf(e.getValue()));
+        }
+        return out;
+    }
+
+    public static void setGlobal(Context c, String name, String value) {
+        c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString(name, value).apply();
+    }
+
+    public static void deleteGlobal(Context c, String name) {
+        c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().remove(name).apply();
+    }
+
+    static void localPut(String name, String value) {
+        LOCAL.put(name, value);
+    }
+
+    static void localClear() {
+        LOCAL.clear();
+    }
+
+    /** Инспектор встроенных переменных с живыми значениями. */
+    public static Map<String, String> builtins(Context c) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String t : TOKENS) {
+            try {
+                out.put(t, nvl(builtin(c, t)));
+            } catch (Exception e) {
+                android.util.Log.d("tvQaGPL", "var " + t + " failed: " + e);
+                out.put(t, "");
+            }
+        }
+        return out;
+    }
+
+    /** Встроенная переменная (токен с параметром через «:»); null — неизвестный токен. */
+    static String builtin(Context c, String t) {
+        // volume.<stream> и volume.max.<stream> — без параметра через «:», поэтому разбираются заранее.
+        if (t.startsWith("volume.") && !"volume.muted".equals(t)) {
+            String rest = t.substring(7);
+            boolean max = rest.startsWith("max.");
+            int s = stream(max ? rest.substring(4) : rest);
+            if (s < 0) return null;
+            return String.valueOf(max ? audio(c).getStreamMaxVolume(s) : audio(c).getStreamVolume(s));
+        }
+        int colon = t.indexOf(':');
+        String arg = colon >= 0 ? t.substring(colon + 1) : null;
+        switch (colon >= 0 ? t.substring(0, colon) : t) {
+            case "active_package":
+                return RemapService.fgPackage();
+            case "active_activity":
+                return RemapService.fgActivity();
+            case "previous_package":
+                return RemapService.prevPackage();
+            case "playback_state": {
+                String[] m = media(c);
+                if (arg == null) return m[0];
+                for (String[] one : mediaAll(c)) {
+                    if (arg.equals(one[1])) return one[0];
+                }
+                return "stopped";
+            }
+            case "media_playing_package":
+                return media(c)[1];
+            case "time.hour":
+                return String.valueOf(Calendar.getInstance().get(Calendar.HOUR_OF_DAY));
+            case "time.minute":
+                return String.valueOf(Calendar.getInstance().get(Calendar.MINUTE));
+            case "time.hhmm": {
+                Calendar cal = Calendar.getInstance();
+                return String.format(Locale.ROOT, "%02d%02d",
+                        cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE));
+            }
+            case "date.day_of_week":
+                // Calendar: 1 = воскресенье; по доке 1 = понедельник … 7 = воскресенье.
+                int day = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 1;
+                return String.valueOf(day == 0 ? 7 : day);
+            case "date.iso": {
+                Calendar cal = Calendar.getInstance();
+                return String.format(Locale.ROOT, "%04d-%02d-%02d", cal.get(Calendar.YEAR),
+                        cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH));
+            }
+            case "screen.state":
+                return power(c).isInteractive() ? "on" : "off";
+            case "wifi.ssid":
+                return "";
+            case "wifi.connected":
+                try {
+                    NetworkInfo n = connectivity(c).getActiveNetworkInfo();
+                    return String.valueOf(n != null && n.isConnected()
+                            && n.getType() == ConnectivityManager.TYPE_WIFI);
+                } catch (Exception e) {
+                    return ""; // нет разрешения ACCESS_NETWORK_STATE
+                }
+            case "network.ip":
+                try {
+                    for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                        if (ni.isLoopback() || !ni.isUp()) continue;
+                        for (java.net.InetAddress a : Collections.list(ni.getInetAddresses())) {
+                            if (a instanceof java.net.Inet4Address && !a.isLoopbackAddress()) {
+                                return a.getHostAddress();
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Нет сетевых интерфейсов — пустой адрес.
+                }
+                return "";
+            case "bt.connected":
+                return ""; // без разрешения BLUETOOTH состояние не узнать
+            case "volume.muted":
+                return String.valueOf(audio(c).isStreamMute(AudioManager.STREAM_MUSIC));
+            case "brightness":
+                return Settings.System.getString(c.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS);
+            case "display.refresh_rate": {
+                Display d = ((WindowManager) c.getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay();
+                double r = Math.round(d.getRefreshRate() * 100d) / 100d;
+                return r == Math.rint(r) ? String.valueOf((long) r)
+                        : String.format(Locale.ROOT, "%.2f", r).replaceAll("0+$", "");
+            }
+            case "display.orientation":
+                return c.getResources().getConfiguration().orientation == Configuration.ORIENTATION_PORTRAIT
+                        ? "portrait" : "landscape";
+            case "device.model":
+                return Build.MODEL;
+            case "android.sdk":
+                return String.valueOf(Build.VERSION.SDK_INT);
+            case "locale":
+                return Locale.getDefault().toLanguageTag();
+            case "overlay.cursor":
+                return RemapService.cursorOn() ? "on" : "off";
+            case "overlay.clock":
+                return RemapService.clockOn() ? "on" : "off";
+            case "overlay.menu_open":
+                return String.valueOf(RemapService.panelOn());
+            case "overlay.night_mode":
+            case "overlay.screen_off":
+            case "overlay.web_widget":
+                return "off";
+            case "overlay.dock_open":
+            case "overlay.dialpad_open":
+            case "lock.active":
+            case "recorder.active":
+            case "tvqa.ignoring":
+                return "false";
+            case "tvqa.mapping_enabled":
+            case "tvqa.macros_enabled":
+                return "true";
+            case "tvqa.service_running":
+                return String.valueOf(RemapService.isRunning());
+            case "adb.connected":
+                return String.valueOf(Shell.available(c));
+            case "adb.backend":
+                return Shell.available(c) ? "root" : "";
+            case "sleep_timer.active": {
+                long left = SleepTimer.fireAt(c) - System.currentTimeMillis();
+                return String.valueOf(left > 0);
+            }
+            case "sleep_timer.remaining":
+                return String.valueOf(Math.max(0, SleepTimer.fireAt(c) - System.currentTimeMillis()));
+            case "app.installed":
+                if (arg == null) return null;
+                try {
+                    c.getPackageManager().getPackageInfo(arg, 0);
+                    return "true";
+                } catch (PackageManager.NameNotFoundException e) {
+                    return "false";
+                }
+            case "setting":
+                if (arg == null) return null;
+                try {
+                    String v;
+                    if (arg.startsWith("global:")) {
+                        v = Settings.Global.getString(c.getContentResolver(), arg.substring(7));
+                    } else if (arg.startsWith("system:")) {
+                        v = Settings.System.getString(c.getContentResolver(), arg.substring(7));
+                    } else if (arg.startsWith("secure:")) {
+                        v = Settings.Secure.getString(c.getContentResolver(), arg.substring(7));
+                    } else {
+                        return null;
+                    }
+                    return nvl(v);
+                } catch (Exception e) {
+                    return ""; // настройка не читается без разрешения
+                }
+            case "random": {
+                if (arg == null) return null;
+                String[] mm = arg.split("-", 2);
+                try {
+                    int lo = Integer.parseInt(mm[0].trim());
+                    int hi = mm.length > 1 ? Integer.parseInt(mm[1].trim()) : lo;
+                    return String.valueOf(hi <= lo ? lo : lo + new java.util.Random().nextInt(hi - lo + 1));
+                } catch (NumberFormatException e) {
+                    return null;
+                }
+            }
+            default:
+                return null;
+        }
+    }
+
+    /** {общее состояние, пакет играющей сессии}. */
+    private static String[] media(Context c) {
+        String state = "stopped", playing = "";
+        for (String[] one : mediaAll(c)) {
+            if ("playing".equals(one[0])) return one;
+            if (state.equals("stopped") && "paused".equals(one[0])) {
+                state = "paused";
+                playing = one[1];
+            }
+        }
+        return new String[]{state, playing};
+    }
+
+    /** Состояния активных медиа-сессий: {playing|paused|stopped, пакет}. Нужен включённый слушатель уведомлений. */
+    private static java.util.List<String[]> mediaAll(Context c) {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        try {
+            MediaSessionManager msm = (MediaSessionManager) c.getSystemService(Context.MEDIA_SESSION_SERVICE);
+            for (android.media.session.MediaController mc : msm.getActiveSessions(
+                    new android.content.ComponentName(c, MediaListenerService.class))) {
+                android.media.session.PlaybackState st = mc.getPlaybackState();
+                int s = st == null ? android.media.session.PlaybackState.STATE_NONE : st.getState();
+                String name = s == android.media.session.PlaybackState.STATE_PLAYING ? "playing"
+                        : s == android.media.session.PlaybackState.STATE_PAUSED
+                        || s == android.media.session.PlaybackState.STATE_BUFFERING ? "paused" : "stopped";
+                out.add(new String[]{name, nvl(mc.getPackageName())});
+            }
+        } catch (Exception ignored) {
+            // Слушатель уведомлений не включён — сессии недоступны.
+        }
+        return out;
+    }
+
+    private static int stream(String name) {
+        switch (name) {
+            case "music":
+                return AudioManager.STREAM_MUSIC;
+            case "system":
+                return AudioManager.STREAM_SYSTEM;
+            case "ring":
+                return AudioManager.STREAM_RING;
+            case "notification":
+                return AudioManager.STREAM_NOTIFICATION;
+            case "alarm":
+                return AudioManager.STREAM_ALARM;
+            case "voice_call":
+                return AudioManager.STREAM_VOICE_CALL;
+            default:
+                return -1;
+        }
+    }
+
+    private static AudioManager audio(Context c) {
+        return (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+    }
+
+    private static ConnectivityManager connectivity(Context c) {
+        return (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+    }
+
+    private static android.os.PowerManager power(Context c) {
+        return (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
+    }
+
+    private static String nvl(String s) {
+        return s == null ? "" : s;
+    }
+}

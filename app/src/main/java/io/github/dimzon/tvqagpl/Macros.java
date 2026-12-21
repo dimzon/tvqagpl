@@ -98,7 +98,10 @@ public final class Macros {
                 else runStep(c, svc, steps, i + 1);
                 return;
             }
-            if (step.has("action")) {
+            if (step.has("spec")) {
+                // Любое действие по спеке (KEY:, TAP:, HTTP:, INTENT:, ADB: …).
+                MappingAction.parse(step.getString("spec")).perform(svc);
+            } else if (step.has("action")) {
                 Action.parse(step.getString("action")).apply(svc);
             } else if (step.has("app")) {
                 Intent li = AppLauncher.launchIntentForPackage(c, step.getString("app"));

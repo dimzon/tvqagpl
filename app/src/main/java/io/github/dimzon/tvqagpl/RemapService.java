@@ -524,9 +524,53 @@ public final class RemapService extends AccessibilityService {
         presses.remove(code);
     }
 
+    /** Переднее окно (последнее TYPE_WINDOW_STATE_CHANGED): для {active_*} и профилей по приложению. */
+    private static volatile String fgPackage = "", fgActivity = "", prevPackage = "";
+
+    static String fgPackage() {
+        return fgPackage;
+    }
+
+    static String fgActivity() {
+        return fgActivity;
+    }
+
+    static String prevPackage() {
+        return prevPackage;
+    }
+
+    /** Включён ли оверлей — для переменных {overlay.*}. */
+    static boolean cursorOn() {
+        RemapService s = instance;
+        return s != null && s.mouse != null && s.mouse.isOn();
+    }
+
+    static boolean clockOn() {
+        RemapService s = instance;
+        return s != null && s.clockView != null;
+    }
+
+    static boolean panelOn() {
+        RemapService s = instance;
+        return s != null && s.panelView != null;
+    }
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        // События окон не нужны: работа только по кнопкам.
+        // Кнопки приходят через onKeyEvent — здесь только смена переднего окна.
+        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        CharSequence pk = event.getPackageName();
+        CharSequence cls = event.getClassName();
+        if (pk == null || cls == null) return;
+        String p = pk.toString();
+        // Окна IME и системные всплушки шлют то же событие; приложение узнаём по
+        // имени activity в его же пакете (dxidev…/dxidev….HomeActivity).
+        if (!cls.toString().startsWith(p)) return;
+        if (!p.equals(fgPackage)) {
+            prevPackage = fgPackage;
+            fgPackage = p;
+        }
+        fgActivity = cls.toString();
     }
 
     @Override
