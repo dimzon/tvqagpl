@@ -311,6 +311,16 @@ public final class HttpApiServer {
                 return mappingDelete(q);
             case "/api/test-action":
                 return testAction(q);
+            case "/api/actions":
+                return actionsJson();
+            case "/api/action/set":
+                return actionSet(q);
+            case "/api/action/delete":
+                return actionDelete(q);
+            case "/api/action/test":
+                return actionTest(q);
+            case "/api/test-mapping":
+                return testMapping(q);
             case "/api/vars":
                 return varsJson();
             case "/api/var/set":
@@ -575,6 +585,82 @@ public final class HttpApiServer {
             }
         }
         return new Response(503, "application/json", "{\"error\":\"service_not_running\"}");
+    }
+
+    /** /api/actions — реестр именованных действий (имя → спека). */
+    private Response actionsJson() {
+        JSONObject o = new JSONObject();
+        for (Map.Entry<String, String> e : CustomActions.all(context).entrySet()) {
+            try {
+                o.put(e.getKey(), e.getValue());
+            } catch (Exception ignored) {
+            }
+        }
+        return new Response(200, "application/json", o.toString());
+    }
+
+    /**
+     * /api/action/set?name=&spec= — сохранить именованное действие; спека любого
+     * вида, кроме ссылки на саму себя.
+     */
+    private Response actionSet(Map<String, String> q) {
+        String name = q.get("name");
+        if (name == null || !name.matches("[A-Za-z0-9_-]{1,64}")) return err(400, "bad_name");
+        String spec = q.get("spec");
+        if (spec == null || spec.isEmpty()) return err(400, "missing_spec");
+        MappingAction self = MappingAction.parse(spec);
+        if (self.actName != null && self.actName.equals(name)) {
+            return err(400, "self_reference");
+        }
+        CustomActions.put(context, name, spec);
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** /api/action/delete?name= — удалить именованное действие. */
+    private Response actionDelete(Map<String, String> q) {
+        String name = q.get("name");
+        if (name == null || name.isEmpty()) return err(400, "bad_name");
+        CustomActions.delete(context, name);
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** /api/action/test?name= — исполнить именованное действие. */
+    private Response actionTest(Map<String, String> q) {
+        String name = q.get("name");
+        if (name == null || name.isEmpty()) return err(400, "bad_name");
+        String spec = CustomActions.get(context, name);
+        if (spec == null) return err(404, "no_action");
+        return testAction(new java.util.HashMap<>(
+                java.util.Collections.singletonMap("spec", spec)));
+    }
+
+    /** /api/test-mapping?keycode=&press= — исполнить сохранённое назначение
+     *  (с ограничителями по текущему состоянию). */
+    private Response testMapping(Map<String, String> q) {
+        int keycode;
+        try {
+            keycode = Integer.parseInt(q.getOrDefault("keycode", "").trim());
+        } catch (NumberFormatException e) {
+            return err(400, "bad_keycode");
+        }
+        String pressStr = q.getOrDefault("press", "click");
+        Mappings.Press press = "long".equals(pressStr) ? Mappings.Press.LONG
+                : "double".equals(pressStr) ? Mappings.Press.DOUBLE : Mappings.Press.CLICK;
+        MappingAction a = Mappings.resolve(context, keycode, press);
+        if (a == null) return err(404, "no_mapping");
+        if (RemapService.isRunning()) {
+            a.perform(RemapService.peekInstance());
+        } else if (a.appPackage != null) {
+            Intent i = AppLauncher.launchIntentForPackage(context, a.appPackage);
+            if (i == null) return err(404, "no_mapping");
+            if (!Shell.launchIntent(context, i)) {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(i);
+            }
+        } else {
+            return err(503, "service_not_running");
+        }
+        return new Response(200, "text/plain", "ok " + a.spec());
     }
 
     /** /api/server — порт API и легаси-порт; меняет и перезапускает слушатели. */
