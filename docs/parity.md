@@ -53,7 +53,7 @@ input_events, web_widgets).
 | Bluetooth manager | ❌ | нет BT на стенде (док custom__bt_audio_device) |
 | Sleep timer (диалог с пульта, countdown, звук, тип действия, стоп-по-медиа, свои значения) | 🟡 | SleepTimer: пресеты 1/5/15/30/60 мин + AlarmManager + SLEEP; диалога/звука/типов действия/триггера «медиа остановилось» нет; док settings__timer |
 | Record video (диалог, индикатор, разрешение) | 🟡 | REC_START/REC_STOP (root screenrecord, 180 с — лимит боксов); диалога/разрешения нет |
-| Dock with applications | ❌ | не реализовано (док settings__dock) |
+| Dock with applications | 🟡 | DOCK — полоса снизу с первыми 8 приложениями, D-pad/OK/BACK (проверено); настроек дока (dark/прозрачность/скрытые/сортировка/long-press) нет |
 | Dialpad | ❌ | не реализовано |
 | Clock/weather widget | 🟡 | часы + wttr.in по городу (`/api/clock?city=`); нет позиций/шрифта/бёрнин-защиты/Fahrenheit/Apple/Google |
 | [ADB] Clean all apps cache | ✅ | Action.CLEAN_CACHE (`pm trim-caches`) |
@@ -130,7 +130,7 @@ input_events, web_widgets).
 | ADB-клиент без root (adblib) | ✅ | AdbClient (CNXN/AUTH RSA, shell:) |
 | Отправка Input event на удалённое устройство | ✅ | KEY:host|… (легаси-HTTP /keyevent цели) |
 | Backup/Restore | ✅ | /api/backup (GET дамп с типами; POST ?restore=1 восстанавливает 8 хранилищ; проверен раундтрип) |
-| Триггеры (app fg/bg, logcat, расписание, BT-connect) | ❌ | trigger_actions tvQA; у нас только sleep-таймер и Constraints |
+| Триггеры (app fg/bg, расписание, BOOT) | ✅ | Triggers.java + checkAppTriggers (один прогон на смену приложения) + TriggerReceiver (AlarmManager setInexactRepeating, BOOT_COMPLETED); logcat/BT-триггеры нет |
 
 ## 7. Каналы, шорткаты, прочее
 
@@ -166,7 +166,7 @@ input_events, web_widgets).
 | Toasts: настройки показа | ❌ | системные тосты без опций |
 | Screen recorder resolution | ❌ | дефолтное разрешение |
 | Language | ❌ | строки русские (сознательно, проект русскоязычный) |
-| Backup/Restore | ❌ | не реализовано |
+| Backup/Restore | ✅ | /api/backup (GET дамп с типами; POST ?restore=1 восстанавливает 8 хранилищ; проверен раундтрип) |
 
 ## 9. Сводка осознанных отклонений (порядок «что осталось»)
 

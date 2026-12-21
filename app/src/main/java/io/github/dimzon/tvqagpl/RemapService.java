@@ -103,6 +103,7 @@ public final class RemapService extends AccessibilityService {
         Log.d("tvQaGPL", "connected");
         startGeteventIfNeeded();
         seedForeground();
+        Triggers.rescheduleAll(this);
         // HTTP API поднимаем, если пользователь включал его кнопкой.
         if (getSharedPreferences("settings", MODE_PRIVATE).getBoolean("http_enabled", false)) {
             try {
@@ -359,6 +360,40 @@ public final class RemapService extends AccessibilityService {
 
     private static android.content.SharedPreferences lockPrefs(Context c) {
         return c.getApplicationContext().getSharedPreferences(LOCK_PREFS, Context.MODE_PRIVATE);
+    }
+
+    private String lastTrigFg = null;
+
+    /** Триггеры app_fg/app_bg: один прогон на фактическую смену приложения. */
+    private void checkAppTriggers() {
+        if (fgPackage.equals(lastTrigFg)) return;
+        String prev = lastTrigFg == null ? prevPackage : lastTrigFg;
+        lastTrigFg = fgPackage;
+        for (Triggers.Entry e : Triggers.all(this)) {
+            if (!e.enabled) continue;
+            boolean hit;
+            if ("app_fg".equals(e.type)) {
+                hit = matchPkg(e.pkg, fgPackage);
+            } else if ("app_bg".equals(e.type)) {
+                hit = matchPkg(e.pkg, prev) && !matchPkg(e.pkg, fgPackage);
+            } else {
+                continue;
+            }
+            if (hit) {
+                try {
+                    MappingAction.parse(e.spec).perform(this);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private static boolean matchPkg(String list, String pkg) {
+        if (list == null || pkg == null || pkg.isEmpty()) return false;
+        for (String one : list.split(",")) {
+            if (one.trim().equals(pkg)) return true;
+        }
+        return false;
     }
 
     /** Проверить переднее приложение: заблокировано и не разблокировано недавно? */
@@ -620,6 +655,31 @@ public final class RemapService extends AccessibilityService {
             return true;
         }
 
+        // Док приложений: влево/вправо ведут, OK запускает, BACK закрывает.
+        if (dockView != null) {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
+            if (code == KeyEvent.KEYCODE_BACK) {
+                hideDock();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_UP) {
+                moveDockFocus(-1);
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                moveDockFocus(1);
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
+                int i = dockFocus;
+                Intent li = i >= 0 && i < dockIntents.size() ? dockIntents.get(i) : null;
+                hideDock();
+                if (li != null) launch(this, li);
+                return true;
+            }
+            return true;
+        }
+
         // Режим мыши: курсор ведёт D-pad, OK и скролл; прочее идёт дальше.
         if (mouse != null && mouse.onKey(event)) return true;
 
@@ -813,6 +873,88 @@ public final class RemapService extends AccessibilityService {
                 + "  uptime " + (up / 3600) + ":" + String.format("%02d", up / 60 % 60)
                 + "\nApp: " + (fgPackage.isEmpty() ? "—" : fgPackage)
                 + "\nIP: " + (ip == null || ip.isEmpty() ? "—" : ip);
+    }
+
+    // ------------------------------------------------------------ док приложений
+
+    private LinearLayout dockView;
+    private final ArrayList<Button> dockButtons = new ArrayList<>();
+    private final ArrayList<Intent> dockIntents = new ArrayList<>();
+    private int dockFocus;
+
+    /** Горизонтальная полоса приложений снизу экрана (любой поток). */
+    public void toggleDock() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post(this::toggleDock);
+            return;
+        }
+        if (dockView != null) {
+            hideDock();
+            return;
+        }
+        java.util.List<android.content.pm.ResolveInfo> apps = AppLauncher.launchable(this);
+        if (apps.isEmpty()) return;
+        int pad = dp(8);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.HORIZONTAL);
+        root.setBackgroundColor(0xEE14101F);
+        root.setPadding(pad, pad, pad, pad);
+        dockButtons.clear();
+        dockIntents.clear();
+        dockFocus = 0;
+        int count = Math.min(apps.size(), 8);
+        for (int i = 0; i < count; i++) {
+            final android.content.pm.ResolveInfo ri = apps.get(i);
+            Button tile = new Button(this);
+            tile.setAllCaps(false);
+            tile.setText(AppLauncher.label(this, ri));
+            final Intent li = AppLauncher.launchIntent(ri);
+            tile.setOnClickListener(v -> {
+                hideDock();
+                RemapService.launch(this, li);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            int m = dp(6);
+            lp.setMargins(m, m, m, m);
+            root.addView(tile, lp);
+            dockButtons.add(tile);
+            dockIntents.add(li);
+        }
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.BOTTOM;
+        getSystemService(WindowManager.class).addView(root, lp);
+        dockView = root;
+        applyDockFocus();
+    }
+
+    void hideDock() {
+        if (dockView == null) return;
+        try {
+            getSystemService(WindowManager.class).removeView(dockView);
+        } catch (Exception ignored) {
+        }
+        dockView = null;
+        dockButtons.clear();
+        dockIntents.clear();
+    }
+
+    private void moveDockFocus(int delta) {
+        if (dockButtons.isEmpty()) return;
+        dockFocus = Math.max(0, Math.min(dockButtons.size() - 1, dockFocus + delta));
+        applyDockFocus();
+    }
+
+    private void applyDockFocus() {
+        for (int i = 0; i < dockButtons.size(); i++) {
+            dockButtons.get(i).setTextColor(
+                    i == dockFocus ? 0xFF4FC3F7 : 0xFFEDE9F7);
+        }
     }
 
     // ------------------------------------------------------------ веб-виджет
@@ -1306,7 +1448,10 @@ public final class RemapService extends AccessibilityService {
         CharSequence pk = event.getPackageName();
         CharSequence cls = event.getClassName();
         if (pk == null || cls == null) return;
-        handler.post(this::checkLock);
+        handler.post(() -> {
+            checkLock();
+            checkAppTriggers();
+        });
         String p = pk.toString();
         // Окна IME и системные всплушки шлют то же событие; приложение узнаём по
         // имени activity в его же пакете (dxidev…/dxidev….HomeActivity).

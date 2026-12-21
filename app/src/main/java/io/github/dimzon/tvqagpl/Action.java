@@ -66,6 +66,7 @@ public enum Action {
     MAPPING_OFF("Ремаппинг: выключить"),
     MAPPING_TOGGLE("Ремаппинг: переключить"),
     BLACK_SCREEN("Чёрный экран (без сна)"),
+    DOCK("Док приложений: показать/скрыть"),
     AFR("АФР: режим экрана (AFR:<режим>)"),
     AFR_AUTO("АФР: авто по замеру FPS"),
     NIGHT_MODE("Фильтр экрана (ночной режим)"),
@@ -240,6 +241,9 @@ public enum Action {
                 break;
             case BLACK_SCREEN:
                 if (svc instanceof RemapService) ((RemapService) svc).toggleBlack();
+                break;
+            case DOCK:
+                if (svc instanceof RemapService) ((RemapService) svc).toggleDock();
                 break;
             case AFR:
                 // Режим приходит спекой AFR:<режим> (MappingAction); голое имя

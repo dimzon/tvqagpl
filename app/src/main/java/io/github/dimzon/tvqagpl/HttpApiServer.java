@@ -333,6 +333,12 @@ public final class HttpApiServer {
                 return q.containsKey("restore") ? backupRestore(q) : backupDump();
             case "/api/lock/set":
                 return lockSet(q);
+            case "/api/triggers":
+                return triggersJson();
+            case "/api/trig/set":
+                return trigSet(q);
+            case "/api/trig/delete":
+                return trigDelete(q);
             case "/api/lock-info":
                 return lockInfo();
             case "/api/clock":
@@ -782,6 +788,61 @@ public final class HttpApiServer {
             }
         }
         return new Response(200, "application/json", o.toString());
+    }
+
+    /** /api/triggers — все триггеры. */
+    private Response triggersJson() {
+        JSONArray arr = new JSONArray();
+        try {
+            for (Triggers.Entry e : Triggers.all(context)) {
+                JSONObject o = e.json();
+                o.put("uid", e.uid);
+                arr.put(o);
+            }
+        } catch (Exception ignored) {
+        }
+        return new Response(200, "application/json", arr.toString());
+    }
+
+    /**
+     * /api/trig/set?uid=<имя>&type=app_fg|app_bg|schedule&pkg=&min=&spec=&enabled=
+     * Пример: type=app_fg&pkg=ru.kinopoisk.tv&spec=OPEN_SETTINGS.
+     */
+    private Response trigSet(Map<String, String> q) {
+        String uid = q.get("uid");
+        if (uid == null || !uid.matches("[A-Za-z0-9_-]{1,64}")) return err(400, "bad_uid");
+        String type = q.getOrDefault("type", "app_fg");
+        if (!"app_fg".equals(type) && !"app_bg".equals(type) && !"schedule".equals(type)) {
+            return err(400, "bad_type");
+        }
+        Triggers.Entry e = new Triggers.Entry();
+        e.uid = uid;
+        e.type = type;
+        e.spec = q.get("spec");
+        if (e.spec == null || e.spec.isEmpty()) return err(400, "missing_spec");
+        e.enabled = !q.containsKey("enabled") || on(q, "enabled");
+        if (q.containsKey("pkg")) e.pkg = q.get("pkg");
+        if (q.containsKey("min")) {
+            try {
+                e.min = Long.parseLong(q.get("min").trim());
+            } catch (NumberFormatException ex) {
+                return err(400, "bad_number");
+            }
+        }
+        Triggers.put(context, e);
+        // Пересборка будильников schedule-триггеров.
+        Triggers.cancelAllAlarms(context);
+        Triggers.rescheduleAll(context);
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** /api/trig/delete?uid= — удалить триггер. */
+    private Response trigDelete(Map<String, String> q) {
+        String uid = q.get("uid");
+        if (uid == null || uid.isEmpty()) return err(400, "bad_uid");
+        Triggers.delete(context, uid);
+        Triggers.rescheduleAll(context);
+        return new Response(200, "text/plain", "ok");
     }
 
     /** /api/ignore?apps=<пакет,пакет> — полное отключение ремаппинга в приложениях. */
