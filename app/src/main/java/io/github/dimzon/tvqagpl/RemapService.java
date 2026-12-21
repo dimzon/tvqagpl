@@ -86,6 +86,7 @@ public final class RemapService extends AccessibilityService {
 
     /** Состояние машины нажатий одной кнопки. */
     private static final class PressState {
+        Runnable emuStop;
         Mappings.Presses actions;
         boolean downSeen;           // DOWN проходил через машину (без него UP — не нажатие)
         boolean longFired;          // долгое уже выполнилось при удержании
@@ -1087,6 +1088,24 @@ public final class RemapService extends AccessibilityService {
         }
         st.actions = acts;
 
+        // Эмуляция кнопки (EMU:): DOWN запускает, UP останавливает.
+        Mappings.Press emuKind = emuKindFor(acts);
+        if (emuKind != null) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                st.downSeen = true;
+                st.emuStop = Emu.start(this, emuSpec(code, emuKind));
+                return true;
+            }
+            if (event.getAction() == KeyEvent.ACTION_UP && st.emuStop != null) {
+                Runnable stop = st.emuStop;
+                st.emuStop = null;
+                stop.run();
+                resetPress(code, st);
+                return true;
+            }
+            return true; // репиты/прочее при живой эмуляции глотаем
+        }
+
         switch (event.getAction()) {
             case KeyEvent.ACTION_DOWN:
                 if (event.getRepeatCount() > 0) {
@@ -1177,6 +1196,19 @@ public final class RemapService extends AccessibilityService {
         }
         fire(code, resolve(code, Mappings.Press.CLICK));
         resetPress(code, st);
+    }
+
+    /** Эму-назначение на виде нажатия; null — нет. */
+    private Mappings.Press emuKindFor(Mappings.Presses acts) {
+        if (acts.click != null && acts.click.emuSpec != null) return Mappings.Press.CLICK;
+        if (acts.longPress != null && acts.longPress.emuSpec != null) return Mappings.Press.LONG;
+        if (acts.doublePress != null && acts.doublePress.emuSpec != null) return Mappings.Press.DOUBLE;
+        return null;
+    }
+
+    private String emuSpec(int code, Mappings.Press press) {
+        MappingAction a = Mappings.resolve(this, code, press);
+        return a != null ? a.emuSpec : null;
     }
 
     /** Действие в момент срабатывания (ограничители могли измениться). */

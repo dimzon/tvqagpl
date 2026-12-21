@@ -80,6 +80,15 @@
   из фона молча): при наличии su — `am start` (канал tvQA), иначе — startActivity
   (на Android 10+ службам спецвозможностей разрешено).
 - **Intent-API**: am start c add_key/add_press/add_action/add_app/remove_key.
+- **Макросы с переменными и логикой** — как «Macros: Variables & Logic» tvQA:
+  шаги `{"sleep":мс}`, `{"spec":"…"}`, `{"action":…}`, `{"app":…}`,
+  `{"set":"имя","value|cmd|key|token|expr|url":…,"global":0|1}` (источники:
+  статика с {переменными}, root-команда с stdout, system-setting, builtin-токен,
+  арифметика + - * / % со скобками, HTTP GET/POST с телом) и
+  `{"if":{"l":…,"op":…,"r":…},"then":[…],"else":[…]}` (equals/not_equals/
+  contains/not_contains/starts/ends/regex/gt/ge/lt/le/empty/not_empty),
+  ветки — те же шаги. Переменные: локальные (на прогон) и глобальные
+  (`global:1`, видны в /api/vars, переживают ребут).
 - **Макросы**: именованные последовательности шагов (действие / запуск приложения /
   пауза в мс); вид действия «MACRO:<имя>»; создание через HTTP `/api/macro/set`.
 - **Сон-таймер**: AlarmManager RTC_WAKEUP, гасит экран клавишей SLEEP через su;
@@ -251,7 +260,7 @@
   погода Apple/Google (нужно местоположение; есть wttr.in по городу),
   экран недавних приложений (свой; есть системный RECENTS и `prev_package`),
   док и дайалпад-оверлеи, каналы лаунчера с иконками, свои цвета меню/таймера,
-  gamepad-служба, движок макросов Set-variable/If-Else (бэкап уже есть: /api/backup)
+  gamepad-служба
   (подстановка `{переменных}` и `sleep`-шаги есть), персистентное ADB-соединение.
 - **Именованные действия** («Custom actions» tvQA) — реестр `имя → спека
   любого вида`; в назначениях/макросах/меню ссылаются как `ACT:<имя>`,

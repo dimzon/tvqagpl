@@ -50,6 +50,8 @@ public final class MappingAction {
     public static final String WEB_WIDGET_PREFIX = "WW:";
     /** АФР («AFR:<режим экрана>», например AFR:1080p-24hz). */
     public static final String AFR_PREFIX = "AFR:";
+    /** Эмуляция кнопки. */
+    public static final String EMU_PREFIX = "EMU:";
     public static final String ADB_PREFIX = "ADB:";
     public static final String TCP_PREFIX = "TCP:";
     public static final String INTENT_PREFIX = "INTENT:";
@@ -88,13 +90,15 @@ public final class MappingAction {
     public final String actName;
     /** Режим экрана для АФР; null для прочих видов. */
     public final String afrMode;
+    /** Спека эмуляции кнопки; null для прочих видов. */
+    public final String emuSpec;
     /** URL веб-виджета; null для прочих видов. */
     public final String webUrl;
 
     private MappingAction(Action action, String appPackage, String macroName,
             String adbCommand, String tcpTarget, String tcpPayload, JSONObject intentSpec,
             int[] tap, String tapTitle, KeyEvents key, HttpReq http, String menuName,
-            String actName, String webUrl, String afrMode) {
+            String actName, String webUrl, String afrMode, String emuSpec) {
         this.action = action;
         this.appPackage = appPackage;
         this.macroName = macroName;
@@ -110,59 +114,62 @@ public final class MappingAction {
         this.actName = actName;
         this.webUrl = webUrl;
         this.afrMode = afrMode;
+        this.emuSpec = emuSpec;
     }
 
     /** Виды без дополнительного разбора. */
     private static MappingAction plain(Action action, String appPackage, String macroName,
             String adbCommand, String tcpTarget, String tcpPayload, JSONObject intentSpec) {
         return new MappingAction(action, appPackage, macroName, adbCommand, tcpTarget, tcpPayload,
-                intentSpec, null, null, null, null, null, null, null, null);
+                intentSpec, null, null, null, null, null, null, null, null, null);
     }
 
     /** Кастомное меню. */
     public static MappingAction menu(String name) {
         return name == null || name.isEmpty() ? of(Action.NONE)
-                : new MappingAction(null, null, null, null, null, null, null,
-                null, null, null, null, name, null, null, null);
+                : new MappingAction(null, null, null, null, null, null, null, null, null, null, null, name, null, null, null, null);
     }
 
     /** Именованное действие из реестра CustomActions. */
     public static MappingAction act(String name) {
         return name == null || name.isEmpty() ? of(Action.NONE)
-                : new MappingAction(null, null, null, null, null, null, null,
-                null, null, null, null, null, name, null, null);
+                : new MappingAction(null, null, null, null, null, null, null, null, null, null, null, null, name, null, null, null);
     }
 
     /** Веб-виджет: оверлей WebView с URL. */
     public static MappingAction webWidget(String url) {
         return url == null || url.isEmpty() ? of(Action.NONE)
-                : new MappingAction(null, null, null, null, null, null, null,
-                null, null, null, null, null, null, url, null);
+                : new MappingAction(null, null, null, null, null, null, null, null, null, null, null, null, null, url, null, null);
     }
 
     /** АФР: переключить режим экрана через UI настроек (см. Afr). */
     public static MappingAction afr(String mode) {
         return mode == null || mode.isEmpty() ? of(Action.NONE)
-                : new MappingAction(null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null, mode);
+                : new MappingAction(null, null, null, null, null, null, null, null, null, null, null, null, null, null, mode, null);
+    }
+
+    /** Эмуляция кнопки (см. Emu). */
+    public static MappingAction emu(String spec) {
+        return spec == null || spec.isEmpty() ? of(Action.NONE)
+                : new MappingAction(null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, spec);
     }
 
     public static MappingAction tap(String title, int x, int y, boolean longClick) {
         return new MappingAction(null, null, null, null, null, null, null,
                 new int[]{x, y, longClick ? 1 : 0}, title == null || title.isEmpty() ? null : title,
-                null, null, null, null, null, null);
+                null, null, null, null, null, null, null);
     }
 
     public static MappingAction key(KeyEvents k) {
         return k == null ? of(Action.NONE)
                 : new MappingAction(null, null, null, null, null, null, null,
-                null, null, k, null, null, null, null, null);
+                null, null, k, null, null, null, null, null, null);
     }
 
     public static MappingAction http(HttpReq r) {
         return r == null ? of(Action.NONE)
                 : new MappingAction(null, null, null, null, null, null, null,
-                null, null, null, r, null, null, null, null);
+                null, null, null, r, null, null, null, null, null);
     }
 
     public static MappingAction of(Action action) {
@@ -189,7 +196,7 @@ public final class MappingAction {
         return plain(null, null, null, null, null, null, spec);
     }
 
-    private static String enc(String s) {
+        private static String enc(String s) {
         try {
             return URLEncoder.encode(s, "UTF-8");
         } catch (Exception e) {
@@ -212,6 +219,7 @@ public final class MappingAction {
         if (spec.startsWith(MACRO_PREFIX)) return macro(spec.substring(MACRO_PREFIX.length()));
         if (spec.startsWith(ACT_PREFIX)) return act(dec(spec.substring(ACT_PREFIX.length())));
         if (spec.startsWith(AFR_PREFIX)) return afr(dec(spec.substring(AFR_PREFIX.length())));
+        if (spec.startsWith(EMU_PREFIX)) return emu(dec(spec.substring(EMU_PREFIX.length())));
         if (spec.startsWith(WEB_WIDGET_PREFIX)) {
             return webWidget(dec(spec.substring(WEB_WIDGET_PREFIX.length())));
         }
@@ -264,6 +272,7 @@ public final class MappingAction {
         if (actName != null) return ACT_PREFIX + enc(actName);
         if (webUrl != null) return WEB_WIDGET_PREFIX + enc(webUrl);
         if (afrMode != null) return AFR_PREFIX + enc(afrMode);
+        if (emuSpec != null) return EMU_PREFIX + enc(emuSpec);
         if (adbCommand != null) return ADB_PREFIX + enc(adbCommand);
         if (tcpTarget != null) return TCP_PREFIX + enc(tcpTarget + "\n" + tcpPayload);
         if (intentSpec != null) return INTENT_PREFIX + enc(intentSpec.toString());
@@ -287,6 +296,7 @@ public final class MappingAction {
         }
         if (webUrl != null) return "Веб-виджет: " + webUrl;
         if (afrMode != null) return "АФР: " + afrMode;
+        if (emuSpec != null) return "Эмуляция: " + emuSpec;
         if (menuName != null) return "Меню: " + menuName;
         if (adbCommand != null) return "ADB: " + adbCommand;
         if (tcpTarget != null) return "TCP: " + tcpTarget;
@@ -306,7 +316,7 @@ public final class MappingAction {
                 || appPackage != null || macroName != null
                 || adbCommand != null || tcpTarget != null || intentSpec != null
                 || tap != null || key != null || http != null || menuName != null
-                || actName != null || webUrl != null || afrMode != null;
+                || actName != null || webUrl != null || afrMode != null || emuSpec != null;
     }
 
     /** Выполняет действие силами службы спецвозможностей. */
@@ -337,6 +347,10 @@ public final class MappingAction {
         }
         if (afrMode != null) {
             Afr.run(svc, afrMode);
+            return;
+        }
+        if (emuSpec != null) {
+            Emu.press(svc, emuSpec);
             return;
         }
         if (adbCommand != null) {
@@ -378,8 +392,21 @@ public final class MappingAction {
         return intentFromSpec(o);
     }
 
+    /** Раскрыть TCP-спеку (после TCP:) в «host:port
+payload». */
+    static String tcpSpecOf(String fullSpec) {
+        String spec = dec(fullSpec.substring(TCP_PREFIX.length()));
+        String[] parts = spec.split("\\n", 2);
+        return parts[0] + (parts.length > 1 ? "\\n" + parts[1] : "\\n");
+    }
+
+    /** Раскрыть HTTP-спеку (после HTTP:). */
+    static String httpSpecOf(String fullSpec) {
+        return dec(fullSpec.substring(HTTP_PREFIX.length()));
+    }
+
     /** TCP-команда: сырые байты payload в сокет (строка → UTF-8). */
-    private static void sendTcp(String target, String payload) {
+    static void sendTcp(String target, String payload) {
         int colon = target.lastIndexOf(':');
         if (colon <= 0) return;
         try {
