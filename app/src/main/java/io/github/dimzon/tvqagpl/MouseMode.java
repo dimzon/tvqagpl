@@ -59,7 +59,7 @@ public final class MouseMode {
     private static final String TAG = "tvQaGPL";
     private static final String PREFS = "settings";
 
-    static final String PREF_INPUT = "mouse_input";                   // auto | gestures | shell
+    static final String PREF_INPUT = "mouse_input";                   // auto | gestures | shell | adb
     static final String PREF_ARROW = "mouse_arrow";                   // false: круг, true: стрелка
     static final String PREF_SPEED = "mouse_speed";                   // макс. шаг за тик, % высоты (1..10)
     static final String PREF_ACCEL = "mouse_accel";                   // разгон при удержании
@@ -159,9 +159,24 @@ public final class MouseMode {
     }
 
     /** Канал инжекта касаний. */
+    /** Канал инжекта касаний (auto/gestures/shell/adb). */
     public static String inputMode(Context c) {
         String mode = prefs(c).getString(PREF_INPUT, "auto");
-        return "shell".equals(mode) || "gestures".equals(mode) ? mode : "auto";
+        return "shell".equals(mode) || "gestures".equals(mode) || "adb".equals(mode)
+                ? mode : "auto";
+    }
+
+    /**
+     * Исполнить инжект-команду shell выбранным каналом: adb (adblib, без root)
+     * или su. Су-канал в режиме adb не используется.
+     */
+    private boolean inj(String cmd) {
+        if ("adb".equals(inputMode(svc))) {
+            // 12 с: при первом подключении adbd показывает диалог разрешения
+            // ключа — его подтверждает человек на экране бокса.
+            return AdbClient.exec(svc, cmd, 12000) != null;
+        }
+        return Shell.su(cmd);
     }
 
     /** Текущие настройки режима мыши (для /api/mouse-info). */
@@ -518,7 +533,7 @@ public final class MouseMode {
             // Отпустить: один draganddrop от точки захвата до текущего курсора.
             dragging = false;
             final int gx = grabX, gy = grabY, tx = x, ty = y;
-            SHELL.execute(() -> Shell.su("input draganddrop " + gx + " " + gy
+            SHELL.execute(() -> inj("input draganddrop " + gx + " " + gy
                     + " " + tx + " " + ty + " 300"));
             highlight();
             return;
@@ -636,7 +651,9 @@ public final class MouseMode {
 
     /** true — инжект только через su input. */
     private boolean shellOnly() {
-        return "shell".equals(inputMode(svc)) && Shell.available(svc);
+        String mode = inputMode(svc);
+        return ("shell".equals(mode) && Shell.available(svc))
+                || ("adb".equals(mode) && AdbClient.portOpen());
     }
 
     private boolean gesture(GestureDescription g) {
@@ -653,13 +670,13 @@ public final class MouseMode {
     private void shellTap(float tx, float ty, boolean longClick) {
         String at = Math.round(tx) + " " + Math.round(ty);
         String cmd = longClick ? "input swipe " + at + " " + at + " 700" : "input tap " + at;
-        SHELL.execute(() -> Shell.su(cmd));
+        SHELL.execute(() -> inj(cmd));
     }
 
     private void shellSwipe(float x1, float y1, float x2, float y2) {
         String cmd = "input swipe " + Math.round(x1) + " " + Math.round(y1) + " "
                 + Math.round(x2) + " " + Math.round(y2) + " " + swipeMs();
-        SHELL.execute(() -> Shell.su(cmd));
+        SHELL.execute(() -> inj(cmd));
     }
 
     /** OK удержан дольше долгого порога. */
@@ -682,10 +699,12 @@ public final class MouseMode {
     }
 
     /** Поддерживает ли input перетаскивание (проверка один раз). */
-    private static boolean inputHasDrag() {
+    private boolean inputHasDrag() {
         Boolean v = hasDrag;
         if (v == null) {
-            String help = Shell.suOut("input 2>&1");
+            String help = "adb".equals(inputMode(svc))
+                    ? AdbClient.exec(svc, "input 2>&1", 5000)
+                    : Shell.suOut("input 2>&1");
             v = help != null && help.contains("draganddrop");
             hasDrag = v;
         }

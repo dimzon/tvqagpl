@@ -259,7 +259,8 @@ public final class Vars {
             case "adb.connected":
                 return String.valueOf(Shell.available(c));
             case "adb.backend":
-                return Shell.available(c) ? "root" : "";
+                if (Shell.available(c)) return "root";
+                return AdbClient.portOpen() ? "adblib" : "";
             case "sleep_timer.active": {
                 long left = SleepTimer.fireAt(c) - System.currentTimeMillis();
                 return String.valueOf(left > 0);

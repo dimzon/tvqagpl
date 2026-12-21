@@ -111,8 +111,9 @@ public final class MouseSettingsActivity extends Activity {
 
     /** Канал касаний: авто / жесты спецвозможностей / shell. */
     private void addInput(LinearLayout root) {
-        final String[] values = {"auto", "gestures", "shell"};
-        final int[] names = {R.string.ms_input_auto, R.string.ms_input_gestures, R.string.ms_input_shell};
+        final String[] values = {"auto", "gestures", "shell", "adb"};
+        final int[] names = {R.string.ms_input_auto, R.string.ms_input_gestures,
+                R.string.ms_input_shell, R.string.ms_input_adb};
         Button b = new Button(this);
         b.setAllCaps(false);
         b.setOnClickListener(v -> {

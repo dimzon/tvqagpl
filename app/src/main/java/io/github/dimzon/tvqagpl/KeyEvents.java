@@ -187,6 +187,7 @@ final class KeyEvents {
         if (meta == 0) {
             if (RemapService.performKeycode(c, keycode)) return true;
             if (Shell.available(c) && Shell.su("input keyevent " + keycode)) return true;
+            return AdbClient.exec(c, "input keyevent " + keycode, 5000) != null;
         }
         return event(c, KeyEvent.ACTION_DOWN) & event(c, KeyEvent.ACTION_UP);
     }
@@ -206,7 +207,8 @@ final class KeyEvents {
             SystemClock.sleep(Mappings.longMs(c));
             return event(c, KeyEvent.ACTION_UP);
         }
-        return meta == 0 && Shell.su("input keyevent --longpress " + keycode);
+        return meta == 0 && (Shell.su("input keyevent --longpress " + keycode)
+                || AdbClient.exec(c, "input keyevent --longpress " + keycode, 5000) != null);
     }
 
     /** Легаси-HTTP удалённого бокса: /keyevent с параметрами вида нажатия. */

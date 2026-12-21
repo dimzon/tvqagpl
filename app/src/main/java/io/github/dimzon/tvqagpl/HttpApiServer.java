@@ -1106,7 +1106,8 @@ public final class HttpApiServer {
         SharedPreferences p = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
         String input = q.get("input");
         if (input != null) {
-            if (!"auto".equals(input) && !"gestures".equals(input) && !"shell".equals(input)) {
+            if (!"auto".equals(input) && !"gestures".equals(input)
+                    && !"shell".equals(input) && !"adb".equals(input)) {
                 return err(400, "bad_input");
             }
             p.edit().putString(MouseMode.PREF_INPUT, input).apply();

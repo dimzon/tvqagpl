@@ -41,7 +41,8 @@
     <string name="ms_input">Ввод касаний: %1$s</string>
     <string name="ms_input_auto">авто</string>
     <string name="ms_input_gestures">жесты спецвозможностей</string>
-    <string name="ms_input_shell">shell (root/adb)</string>
+    <string name="ms_input_shell">shell (root)</string>
+    <string name="ms_input_adb">adb (без root)</string>
     <string name="mouse_probe">Проверка курсора: %1$d</string>
     <string name="mouse_probe_tip">Долгий клик по курсору — подсказка</string>
 </resources>
