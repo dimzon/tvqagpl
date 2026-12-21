@@ -67,6 +67,8 @@ public final class Mappings {
         public boolean appFg = true; // true — на переднем плане, false — на заднем
         public String playPkg;       // пакет воспроизведения; null — нет
         public String playState = "playing";
+        /** Человекочитаемая метка записи (Label tvQA); "" — нет. */
+        public String label = "";
 
         Entry(String spec) {
             this.spec = spec;
@@ -77,6 +79,7 @@ public final class Mappings {
             try {
                 e.put("s", spec);
                 e.put("en", enabled ? 1 : 0);
+                if (label != null && !label.isEmpty()) e.put("lb", label);
                 if (appPkg != null || playPkg != null) {
                     JSONObject c = new JSONObject();
                     if (appPkg != null) {
@@ -97,6 +100,7 @@ public final class Mappings {
         static Entry fromJson(JSONObject o) {
             Entry e = new Entry(o.optString("s"));
             e.enabled = o.optInt("en", 1) != 0;
+            e.label = o.optString("lb", "");
             JSONObject c = o.optJSONObject("c");
             if (c != null) {
                 e.appPkg = c.optString("p", null);
@@ -144,7 +148,7 @@ public final class Mappings {
         return entriesFrom(prefs(c).getString(key(keyCode, press), null));
     }
 
-    private static void save(Context c, int keyCode, Press press, List<Entry> list) {
+    static void save(Context c, int keyCode, Press press, List<Entry> list) {
         if (list.isEmpty()) {
             prefs(c).edit().remove(key(keyCode, press)).apply();
             return;

@@ -335,6 +335,12 @@ public final class HttpApiServer {
                 return lockSet(q);
             case "/api/triggers":
                 return triggersJson();
+            case "/api/multi/set":
+                return multiSet(q);
+            case "/api/multi/delete":
+                return multiDelete(q);
+            case "/api/multi":
+                return multiJson();
             case "/api/trig/set":
                 return trigSet(q);
             case "/api/trig/delete":
@@ -453,6 +459,9 @@ public final class HttpApiServer {
                         for (Mappings.Entry en : list) {
                             JSONObject it = en.json();
                             it.put("title", MappingAction.parse(en.spec).title(context));
+                            if (en.label != null && !en.label.isEmpty()) {
+                                it.put("label", en.label);
+                            }
                             items.put(it);
                         }
                         ps.put(kind.getKey(), items);
@@ -514,6 +523,8 @@ public final class HttpApiServer {
                 e = newEntry(old.spec, q);
                 if (e == null) return err(400, "bad_constraint");
                 e.enabled = on(q, "enabled") || (q.get("enabled") == null && old.enabled);
+                if (q.containsKey("label")) e.label = q.get("label");
+                else e.label = old.label;
                 // Неупомянутые поля ограничителей сохраняются (правка только
                 // play_state не должна терять пакет и наоборот).
                 if (q.get("app") == null) {
@@ -535,6 +546,13 @@ public final class HttpApiServer {
             return err(400, "missing_spec");
         }
         Mappings.put(context, keycode, press, MappingAction.parse(spec));
+        // Label tvQA: метка записи (для /api/mappings).
+        if (q.containsKey("label")) {
+            java.util.List<Mappings.Entry> l = Mappings.entries(context, keycode, press);
+            String lb = q.get("label");
+            for (Mappings.Entry en : l) en.label = lb != null ? lb : "";
+            Mappings.save(context, keycode, press, l);
+        }
         return new Response(200, "text/plain", "ok");
     }
 
@@ -788,6 +806,62 @@ public final class HttpApiServer {
             }
         }
         return new Response(200, "application/json", o.toString());
+    }
+
+    /** /api/multi — combo/sequence записи. */
+    private Response multiJson() {
+        JSONArray arr = new JSONArray();
+        for (MultiPress.Entry e : MultiPress.all(context)) {
+            JSONObject o = e.json();
+            try {
+                o.put("uid", e.uid);
+                arr.put(o);
+            } catch (Exception ignored) {
+            }
+        }
+        return new Response(200, "application/json", arr.toString());
+    }
+
+    /** /api/multi/set?uid=&type=combo|seq&keys=82,86&win=800&spec=&enabled= */
+    private Response multiSet(Map<String, String> q) {
+        String uid = q.get("uid");
+        if (uid == null || !uid.matches("[A-Za-z0-9_-]{1,64}")) return err(400, "bad_uid");
+        String type = q.getOrDefault("type", "combo");
+        if (!"combo".equals(type) && !"seq".equals(type) && !"sequence".equals(type)) return err(400, "bad_type");
+        if ("seq".equals(type)) type = "sequence";
+        String keys = q.get("keys");
+        if (keys == null || keys.isEmpty()) return err(400, "missing_keys");
+        int[] ks = MultiPress.Entry.parseKeys(keys);
+        if (ks.length < 2) return err(400, "need_2_keys");
+        String spec = q.get("spec");
+        if (spec == null || spec.isEmpty()) return err(400, "missing_spec");
+        long win = 800;
+        if (q.containsKey("win")) {
+            try {
+                win = Long.parseLong(q.get("win").trim());
+            } catch (NumberFormatException e) {
+                return err(400, "bad_number");
+            }
+            if (win < 200 || win > 10000) return err(400, "out_of_range");
+        }
+        MultiPress.Entry e = new MultiPress.Entry();
+        e.uid = uid;
+        e.type = type;
+        e.keys = ks;
+        e.win = win;
+        e.spec = spec;
+        e.enabled = !q.containsKey("enabled") || on(q, "enabled");
+        if (q.containsKey("title")) e.title = q.get("title");
+        MultiPress.put(context, e);
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** /api/multi/delete?uid= */
+    private Response multiDelete(Map<String, String> q) {
+        String uid = q.get("uid");
+        if (uid == null || uid.isEmpty()) return err(400, "bad_uid");
+        MultiPress.delete(context, uid);
+        return new Response(200, "text/plain", "ok");
     }
 
     /** /api/triggers — все триггеры. */

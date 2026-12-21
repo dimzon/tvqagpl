@@ -396,6 +396,98 @@ public final class RemapService extends AccessibilityService {
         return false;
     }
 
+    // -------------------------------------------------- combo/sequence
+
+    /** Зажатые сейчас коды (Android keycodes). */
+    private final java.util.Set<Integer> heldKeys = new java.util.HashSet<>();
+    /** Журнал нажатий: {keycode, elapsedRealtime}; последние 32. */
+    private final java.util.ArrayDeque<long[]> pressLog = new java.util.ArrayDeque<>();
+    /** Сработавшие combo (пока все кнопки не отпустят — не повторяем). */
+    private final java.util.Set<String> firedCombos = new java.util.HashSet<>();
+
+    /**
+     * Combo/Sequence на каждом DOWN/UP (до машины). true — сработало,
+     * событие поглотить (но отдельные назначения при этом не блокируются —
+     * combo/sequence добавочные триггеры, как Trigger type в tvQA).
+     */
+    private boolean checkMultiPress(KeyEvent event) {
+        int code = event.getKeyCode();
+        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+            heldKeys.add(code);
+            long now = SystemClock.elapsedRealtime();
+            pressLog.addLast(new long[]{code, now});
+            while (pressLog.size() > 32) pressLog.removeFirst();
+            // combo: все ключи зажаты и не были отмечены сработавшими
+            for (MultiPress.Entry e : MultiPress.all(this)) {
+                if (!e.enabled || !"combo".equals(e.type) || e.keys.length < 2) continue;
+                boolean all = true;
+                for (int k : e.keys) {
+                    if (!heldKeys.contains(k)) {
+                        all = false;
+                        break;
+                    }
+                }
+                String mark = "c" + e.uid;
+                if (all && firedCombos.add(mark)) {
+                    fireMulti(e.spec);
+                    return true;
+                }
+            }
+            // sequence: последние N нажатий совпали по порядку и в окне
+            for (MultiPress.Entry e : MultiPress.all(this)) {
+                if (!e.enabled || !"sequence".equals(e.type) || e.keys.length < 2) continue;
+                if (matchSequence(e.keys, e.win, now)) {
+                    // очистить журнал, чтобы одна последовательность не
+                    // засчиталась дважды на последующих нажатиях
+                    for (int k : e.keys) {
+                        while (!pressLog.isEmpty() && pressLog.peekFirst()[0] == k) {
+                            pressLog.removeFirst();
+                        }
+                    }
+                    fireMulti(e.spec);
+                    return true;
+                }
+            }
+            return false;
+        }
+        // UP: снять с зажатых и со «сработавших» combo
+        heldKeys.remove(code);
+        firedCombos.removeIf(mark -> !heldKeysContainsAll(mark));
+        return false;
+    }
+
+    private boolean heldKeysContainsAll(String comboMark) {
+        for (MultiPress.Entry e : MultiPress.all(this)) {
+            if (("c" + e.uid).equals(comboMark)) {
+                for (int k : e.keys) {
+                    if (!heldKeys.contains(k)) return false;
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Последние keys.length нажатий совпали с порядком и в пределах окна. */
+    private boolean matchSequence(int[] keys, long winMs, long now) {
+        if (pressLog.size() < keys.length) return false;
+        java.util.Iterator<long[]> it = pressLog.descendingIterator();
+        for (int i = keys.length - 1; i >= 0; i--) {
+            if (!it.hasNext()) return false;
+            long[] rec = it.next();
+            if (rec[0] != keys[i]) return false;
+            if (now - rec[1] > winMs) return false;
+        }
+        return true;
+    }
+
+    private void fireMulti(String spec) {
+        try {
+            MappingAction.parse(spec).perform(this);
+        } catch (Exception ignored) {
+        }
+    }
+
     /** Проверить переднее приложение: заблокировано и не разблокировано недавно? */
     private void checkLock() {
         // Ушли с заблокированного приложения (оно умерло) — лок больше не нужен.
@@ -713,6 +805,9 @@ public final class RemapService extends AccessibilityService {
             }
             return false;
         }
+
+        // Combo/Sequence триггеры нажатий (до машины; добавочные — как tvQA).
+        if (checkMultiPress(event)) return true;
 
         // Фильтр экрана: BACK и кнопка ночного режима снимают, прочие проходят.
         if (nightView != null && event.getAction() == KeyEvent.ACTION_DOWN) {
