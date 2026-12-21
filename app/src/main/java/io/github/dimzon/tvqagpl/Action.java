@@ -47,6 +47,12 @@ public enum Action {
     GO_TO_SLEEP("Сон (экран гаснет сейчас)"),
     REC_START("Запись экрана: начать"),
     REC_STOP("Запись экрана: остановить"),
+    CLEAN_CACHE("Очистить кэш всех приложений (ADB)"),
+    MAPPING_ON("Ремаппинг: включить"),
+    MAPPING_OFF("Ремаппинг: выключить"),
+    MAPPING_TOGGLE("Ремаппинг: переключить"),
+    BLACK_SCREEN("Чёрный экран (без сна)"),
+    AFR("АФР: режим экрана (AFR:<режим>)"),
     NIGHT_MODE("Фильтр экрана (ночной режим)"),
     SYSINFO("Системная информация: оверлей"),
     REBOOT("Перезагрузка устройства"),
@@ -129,6 +135,23 @@ public enum Action {
                 break;
             case REC_STOP:
                 Shell.suBg("pkill -INT -f screenrecord");
+                break;
+            case CLEAN_CACHE:
+                Shell.su("pm trim-caches 999999999999");
+                break;
+            case MAPPING_ON:
+            case MAPPING_OFF:
+            case MAPPING_TOGGLE:
+                RemapService.setMappingEnabled(svc,
+                        this == Action.MAPPING_ON ? Boolean.TRUE
+                                : this == Action.MAPPING_OFF ? Boolean.FALSE : null);
+                break;
+            case BLACK_SCREEN:
+                if (svc instanceof RemapService) ((RemapService) svc).toggleBlack();
+                break;
+            case AFR:
+                // Режим приходит спекой AFR:<режим> (MappingAction); голое имя
+                // действия из старых сохранений — не делаем ничего.
                 break;
             case NIGHT_MODE:
                 if (svc instanceof RemapService) ((RemapService) svc).toggleNight();

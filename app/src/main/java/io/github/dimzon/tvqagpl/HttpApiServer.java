@@ -321,6 +321,8 @@ public final class HttpApiServer {
                 return actionTest(q);
             case "/api/test-mapping":
                 return testMapping(q);
+            case "/api/ignore":
+                return ignoreSet(q);
             case "/api/lock/set":
                 return lockSet(q);
             case "/api/lock-info":
@@ -657,6 +659,20 @@ public final class HttpApiServer {
             }
         }
         return new Response(503, "application/json", "{\"error\":\"service_not_running\"}");
+    }
+
+    /** /api/ignore?apps=<пакет,пакет> — полное отключение ремаппинга в приложениях. */
+    private Response ignoreSet(Map<String, String> q) {
+        String apps = q.get("apps");
+        if (apps == null) return err(400, "missing_apps");
+        for (String pkg : apps.split(",")) {
+            if (!pkg.trim().isEmpty() && !pkg.trim().matches("[A-Za-z0-9_.]+")) {
+                return err(400, "bad_apps");
+            }
+        }
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .edit().putString("ignore_apps", apps).apply();
+        return new Response(200, "text/plain", "ok");
     }
 
     /** /api/lock/set?pin=&apps=a,b&timeout_min= — лок приложений (pin пустой — выкл). */

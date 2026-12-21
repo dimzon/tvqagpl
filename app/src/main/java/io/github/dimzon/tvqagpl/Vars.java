@@ -249,11 +249,14 @@ public final class Vars {
             case "overlay.dialpad_open":
             case "lock.active":
                 return String.valueOf(RemapService.lockActive());
+            case "overlay.black":
+                return String.valueOf(RemapService.blackOn());
             case "recorder.active":
                 return String.valueOf(!nvl(Shell.suOut("pgrep screenrecord")).isEmpty());
             case "tvqa.ignoring":
                 return "false";
             case "tvqa.mapping_enabled":
+                return String.valueOf(RemapService.mappingEnabled());
             case "tvqa.macros_enabled":
                 return "true";
             case "tvqa.service_running":

@@ -443,6 +443,70 @@ public final class RemapService extends AccessibilityService {
         Log.d(TAG, "unlocked " + fgPackage);
     }
 
+    // -------------------------------------------------- игнор/выключатель ремапа
+
+    private static android.view.View blackView;
+
+    /** Чёрный экран (без сна): показать/скрыть (любой поток). */
+    public void toggleBlack() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post(this::toggleBlack);
+            return;
+        }
+        WindowManager wm = getSystemService(WindowManager.class);
+        if (blackView != null) {
+            try {
+                wm.removeView(blackView);
+            } catch (Exception ignored) {
+            }
+            blackView = null;
+            return;
+        }
+        android.view.View v = new android.view.View(this);
+        v.setBackgroundColor(0xFF000000);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        wm.addView(v, lp);
+        blackView = v;
+    }
+
+    static boolean blackOn() {
+        RemapService s = instance;
+        return s != null && s.blackView != null;
+    }
+
+    /** Ремаппинг включён? (выключатель живёт в настройках, читается на лету). */
+    static boolean mappingEnabled() {
+        RemapService s = instance;
+        return s == null || s.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getBoolean("mapping_enabled", true);
+    }
+
+    /** Включить/выключить/переключить ремаппинг (любой поток). */
+    static void setMappingEnabled(AccessibilityService svc, Boolean on) {
+        boolean cur = mappingEnabled();
+        boolean next = on != null ? on : !cur;
+        svc.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .edit().putBoolean("mapping_enabled", next).apply();
+    }
+
+    /** Переднее приложение в игнор-листе (ремаппинг целиком отключён)? */
+    static boolean fgIgnored() {
+        RemapService s = instance;
+        if (s == null) return false;
+        String list = s.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getString("ignore_apps", "");
+        if (list.isEmpty() || s.fgPackage.isEmpty()) return false;
+        for (String pkg : list.split(",")) {
+            if (pkg.trim().equals(s.fgPackage)) return true;
+        }
+        return false;
+    }
+
     /** Клавиша при открытом локе; true — поглощена. */
     private boolean lockKey(KeyEvent event) {
         if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
@@ -517,6 +581,12 @@ public final class RemapService extends AccessibilityService {
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
+
+        // Чёрный экран: любая кнопка выключает.
+        if (blackView != null) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) toggleBlack();
+            return true;
+        }
 
         // Лок приложений: пульт целиком уходит во ввод PIN.
         if (lockView != null && lockKey(event)) return true;
@@ -601,6 +671,9 @@ public final class RemapService extends AccessibilityService {
                     return false;
             }
         }
+
+        // Игнор-лист приложений или выключенный ремаппинг: кнопки проходят в систему.
+        if (fgIgnored() || !mappingEnabled()) return false;
 
         // Машина нажатий: короткое / долгое / двойное по назначениям кнопки.
         if (handleMappedKey(code, event)) return true;
