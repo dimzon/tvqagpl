@@ -390,9 +390,177 @@ public final class RemapService extends AccessibilityService {
             return false;
         }
 
+        // Кастомное меню: список действий, D-pad/OK, BACK закрывает.
+        if (menuView != null) {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
+            switch (code) {
+                case KeyEvent.KEYCODE_BACK:
+                    hideMenu();
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_UP:
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                    moveMenuFocus(-1);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    moveMenuFocus(1);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_CENTER:
+                case KeyEvent.KEYCODE_ENTER:
+                    activateMenuItem();
+                    return true;
+                default:
+                    hideMenu(); // посторонняя кнопка закрывает меню и уходит в систему
+                    return false;
+            }
+        }
+
         // Машина нажатий: короткое / долгое / двойное по назначениям кнопки.
         if (handleMappedKey(code, event)) return true;
         return false;
+    }
+
+    // ------------------------------------------------------------------ меню
+
+    private LinearLayout menuView;
+    private final ArrayList<Button> menuButtons = new ArrayList<>();
+    private final ArrayList<MappingAction> menuItems = new ArrayList<>();
+    private int menuFocus;
+
+    /** Открыть кастомное меню по имени (любой поток). */
+    public void showMenu(String name) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post(() -> showMenu(name));
+            return;
+        }
+        org.json.JSONObject menu = Menus.get(this, name);
+        if (menu == null) {
+            android.widget.Toast.makeText(this, "Меню не найдено: " + name,
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        hidePanel();
+        if (mouse != null) mouse.close();
+        hideMenu();
+        int pad = dp(20);
+        boolean vertical = menu.optInt("v", 1) == 1;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(vertical ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        root.setBackgroundColor(0xEE14101F);
+        root.setPadding(pad, pad, pad, pad);
+
+        String title = menu.optString("t", "");
+        if (!title.isEmpty()) {
+            TextView tv = new TextView(this);
+            tv.setText(title);
+            tv.setTextSize(20);
+            root.addView(tv, margin());
+        }
+        org.json.JSONArray items = menu.optJSONArray("i");
+        menuButtons.clear();
+        menuItems.clear();
+        menuFocus = 0;
+        if (items != null) {
+            for (int i = 0; i < items.length(); i++) {
+                MappingAction a = MappingAction.parse(items.optString(i, ""));
+                if (!a.hasEffect()) continue;
+                Button b = new Button(this);
+                b.setAllCaps(false);
+                b.setText(a.title(this));
+                b.setOnClickListener(v -> activateMenuItem());
+                // Вертикаль: кнопки во всю ширину; горизонталь: равные доли строки.
+                LinearLayout.LayoutParams lp = vertical
+                        ? new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT)
+                        : new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                int m = dp(6);
+                lp.setMargins(m, m, m, m);
+                root.addView(b, lp);
+                menuButtons.add(b);
+                menuItems.add(a);
+            }
+        }
+        if (menuButtons.isEmpty()) return; // пустое меню не открываем
+        WindowManager wm = getSystemService(WindowManager.class);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.CENTER;
+        wm.addView(root, lp);
+        menuView = root;
+        applyMenuFocus();
+    }
+
+    void hideMenu() {
+        if (menuView == null) return;
+        WindowManager wm = getSystemService(WindowManager.class);
+        try {
+            wm.removeView(menuView);
+        } catch (Exception ignored) {
+            // Меню могло быть снято системой.
+        }
+        menuView = null;
+        menuButtons.clear();
+        menuItems.clear();
+    }
+
+    private void moveMenuFocus(int delta) {
+        if (menuButtons.isEmpty()) return;
+        menuFocus = Math.max(0, Math.min(menuButtons.size() - 1, menuFocus + delta));
+        applyMenuFocus();
+    }
+
+    private void applyMenuFocus() {
+        for (int i = 0; i < menuButtons.size(); i++) {
+            menuButtons.get(i).setSelected(i == menuFocus);
+            // setSelected без селектора на теме не видно — подсвечиваем цветом текста.
+            menuButtons.get(i).setTextColor(i == menuFocus ? 0xFF4FC3F7 : 0xFFEEEEEE);
+        }
+    }
+
+    /** Запустить подсвеченный пункт и закрыть меню. */
+    private void activateMenuItem() {
+        int i = menuFocus;
+        // Пункт берём ДО hideMenu: скрытие очищает список пунктов.
+        MappingAction a = i >= 0 && i < menuItems.size() ? menuItems.get(i) : null;
+        hideMenu();
+        if (a != null) fire(-1, a);
+    }
+
+    /** Тост из внешнего потока (HTTP /toast). */
+    public static void callMainToast(String text) {
+        callMain(() -> {
+            android.widget.Toast.makeText(instance, text,
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return true;
+        }, false);
+    }
+
+    /** Запуск интента из внешнего потока: через живую службу (обход фон-ограничений). */
+    public static boolean launchIntent(Intent i) {
+        RemapService s = instance;
+        if (s == null) return false;
+        launch(s, i);
+        return true;
+    }
+
+    /** Свайп по координатам без режима мыши (для /touch c x2/y2). */
+    public static void touchSwipe(float x1, float y1, float x2, float y2, int ms) {
+        callMain(() -> {
+            RemapService s = instance;
+            if (s.mouse != null) {
+                s.mouse.swipeAt(x1, y1, x2, y2, Math.max(50, Math.min(1000, ms)));
+            } else {
+                Shell.su("input swipe " + (int) x1 + " " + (int) y1 + " " + (int) x2
+                        + " " + (int) y2 + " " + Math.max(50, Math.min(1000, ms)));
+            }
+            return true;
+        }, false);
     }
 
     /** Машина нажатий; true — кнопка имеет назначения и событие поглощено. */

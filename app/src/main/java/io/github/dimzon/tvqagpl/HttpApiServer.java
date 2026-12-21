@@ -55,6 +55,13 @@ import java.util.concurrent.Executors;
  *                                            — режим курсора (мышь): открыть/закрыть,
  *                                            позиция, клик, свайп от курсора
  *   GET /touch?x=&y=[&long=1]                — тап по координатам (без режима мыши)
+ *   GET /api/menus                           — кастомные меню (имя → {t,v,i})
+ *   GET /api/menu/set?name=&title=&vertical=&items=[спеки] — сохранить меню
+ *   GET /api/menu/delete?name=               — удалить меню
+ *   GET /toast?text=                         — тост на экране бокса
+ *   GET /intent?a=&p=&d=&e={json-extras}     — запуск интента (action/package/data/extras)
+ *   GET /adb?cmd=<urlencoded>                — shell-команда (root su!), stdout в ответе
+ *   GET /touch?x=&y=[&long=1][&x2=&y2=&dur=] — тап или свайп по координатам
  *   GET /api/mouse-info                      — состояние курсора и настройки режима
  *   GET /api/mouse-settings?параметр=значение — настройки режима (ключи — как в mouse-info)
  * Ответы text/plain или application/json; ошибки — {"error":"..."}.
@@ -234,6 +241,18 @@ public final class HttpApiServer {
                 return touch(q);
             case "/api/mouse-info":
                 return mouseInfo();
+            case "/api/menus":
+                return menusJson();
+            case "/api/menu/set":
+                return menuSet(q);
+            case "/api/menu/delete":
+                return menuDelete(q);
+            case "/toast":
+                return toast(q);
+            case "/intent":
+                return intent(q);
+            case "/adb":
+                return adb(q);
             case "/api/mouse-settings":
                 return mouseSettings(q);
             default:
@@ -809,6 +828,17 @@ public final class HttpApiServer {
         Float x = fnum(q, "x"), y = fnum(q, "y");
         if (x == null || y == null || x < 0 || y < 0) return err(400, "bad_coordinates");
         if (RemapService.peek() == null) return err(503, "service_not_running");
+        Float x2 = fnum(q, "x2"), y2 = fnum(q, "y2");
+        if (x2 != null && y2 != null) {
+            int dur = 120;
+            try {
+                if (q.get("dur") != null) dur = Integer.parseInt(q.get("dur").trim());
+            } catch (NumberFormatException e) {
+                return err(400, "bad_number");
+            }
+            RemapService.touchSwipe(x, y, x2, y2, dur);
+            return new Response(200, "text/plain", "ok");
+        }
         RemapService.touch(x, y, "1".equals(q.get("long")));
         return new Response(200, "text/plain", "ok");
     }
@@ -863,6 +893,102 @@ public final class HttpApiServer {
         KINDS.put("click", Mappings.Press.CLICK);
         KINDS.put("long", Mappings.Press.LONG);
         KINDS.put("double", Mappings.Press.DOUBLE);
+    }
+
+    /** /api/menus — все кастомные меню. */
+    private Response menusJson() {
+        JSONObject o = new JSONObject();
+        for (Map.Entry<String, org.json.JSONObject> e : Menus.all(context).entrySet()) {
+            try {
+                o.put(e.getKey(), e.getValue());
+            } catch (Exception ignored) {
+            }
+        }
+        return new Response(200, "application/json", o.toString());
+    }
+
+    /**
+     * /api/menu/set?name=&title=&vertical=0|1&items=["SPEC",…] — сохранить меню.
+     * Без items правятся только заголовок/ориентация.
+     */
+    private Response menuSet(Map<String, String> q) {
+        String name = q.get("name");
+        if (name == null || !name.matches("[A-Za-z0-9_-]{1,64}")) return err(400, "bad_name");
+        org.json.JSONObject menu = Menus.get(context, name);
+        if (menu == null) menu = Menus.build("", true, null);
+        try {
+            if (q.containsKey("title")) menu.put("t", q.get("title"));
+            if (q.containsKey("vertical")) menu.put("v", on(q, "vertical") ? 1 : 0);
+            if (q.containsKey("items")) {
+                menu.put("i", new org.json.JSONArray(q.get("items")));
+            }
+        } catch (Exception e) {
+            return err(400, "bad_items");
+        }
+        Menus.put(context, name, menu);
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** /api/menu/delete?name= — удалить меню. */
+    private Response menuDelete(Map<String, String> q) {
+        String name = q.get("name");
+        if (name == null || name.isEmpty()) return err(400, "bad_name");
+        Menus.delete(context, name);
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** /toast?text= — тост на главном потоке. */
+    private Response toast(Map<String, String> q) {
+        String text = q.get("text");
+        if (text == null || text.isEmpty()) return err(400, "missing_text");
+        RemapService.callMainToast(text);
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** /intent?a=&p=&d=&e={json} — интент; исполнение — как у действия INTENT:. */
+    private Response intent(Map<String, String> q) {
+        String action = q.get("a");
+        if (action == null || action.isEmpty()) return err(400, "missing_action");
+        JSONObject extras = null;
+        if (q.containsKey("e")) {
+            try {
+                extras = new JSONObject(q.get("e"));
+            } catch (Exception e) {
+                return err(400, "bad_extras");
+            }
+        }
+        JSONObject spec = new JSONObject();
+        try {
+            spec.put("a", action);
+            if (q.containsKey("p")) spec.put("p", q.get("p"));
+            if (q.containsKey("d")) spec.put("d", q.get("d"));
+            if (extras != null) spec.put("e", extras);
+        } catch (Exception ignored) {
+        }
+        Intent i = MappingAction.launchIntentForSpec(spec);
+        if (i == null) return err(400, "bad_intent");
+        if (RemapService.isRunning()) {
+            RemapService.launchIntent(i);
+            return new Response(200, "text/plain", "ok");
+        }
+        if (!Shell.launchIntent(context, i)) {
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                context.startActivity(i);
+            } catch (Exception e) {
+                return err(503, "launch_failed");
+            }
+        }
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** /adb?cmd= — shell от root (su); stdout в ответе. Осторожно: это полный shell. */
+    private Response adb(Map<String, String> q) {
+        String cmd = q.get("cmd");
+        if (cmd == null || cmd.isEmpty()) return err(400, "missing_cmd");
+        String out = Shell.suOut(cmd);
+        if (out == null) return err(503, "shell_failed");
+        return new Response(200, "text/plain", out);
     }
 
     private static boolean on(Map<String, String> q, String k) {

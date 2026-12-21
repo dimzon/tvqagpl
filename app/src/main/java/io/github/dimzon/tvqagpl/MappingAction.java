@@ -43,6 +43,7 @@ import java.util.concurrent.Executors;
 public final class MappingAction {
     public static final String APP_PREFIX = "APP:";
     public static final String MACRO_PREFIX = "MACRO:";
+    public static final String MENU_PREFIX = "MENU:";
     public static final String ADB_PREFIX = "ADB:";
     public static final String TCP_PREFIX = "TCP:";
     public static final String INTENT_PREFIX = "INTENT:";
@@ -75,10 +76,12 @@ public final class MappingAction {
     public final KeyEvents key;
     /** HTTP-запрос; null для прочих видов. */
     public final HttpReq http;
+    /** Имя кастомного меню; null для прочих видов. */
+    public final String menuName;
 
     private MappingAction(Action action, String appPackage, String macroName,
             String adbCommand, String tcpTarget, String tcpPayload, JSONObject intentSpec,
-            int[] tap, String tapTitle, KeyEvents key, HttpReq http) {
+            int[] tap, String tapTitle, KeyEvents key, HttpReq http, String menuName) {
         this.action = action;
         this.appPackage = appPackage;
         this.macroName = macroName;
@@ -90,29 +93,39 @@ public final class MappingAction {
         this.tapTitle = tapTitle;
         this.key = key;
         this.http = http;
+        this.menuName = menuName;
     }
 
     /** Виды без дополнительного разбора. */
     private static MappingAction plain(Action action, String appPackage, String macroName,
             String adbCommand, String tcpTarget, String tcpPayload, JSONObject intentSpec) {
         return new MappingAction(action, appPackage, macroName, adbCommand, tcpTarget, tcpPayload,
-                intentSpec, null, null, null, null);
+                intentSpec, null, null, null, null, null);
+    }
+
+    /** Кастомное меню. */
+    public static MappingAction menu(String name) {
+        return name == null || name.isEmpty() ? of(Action.NONE)
+                : new MappingAction(null, null, null, null, null, null, null,
+                null, null, null, null, name);
     }
 
     public static MappingAction tap(String title, int x, int y, boolean longClick) {
         return new MappingAction(null, null, null, null, null, null, null,
                 new int[]{x, y, longClick ? 1 : 0}, title == null || title.isEmpty() ? null : title,
-                null, null);
+                null, null, null);
     }
 
     public static MappingAction key(KeyEvents k) {
         return k == null ? of(Action.NONE)
-                : new MappingAction(null, null, null, null, null, null, null, null, null, k, null);
+                : new MappingAction(null, null, null, null, null, null, null,
+                null, null, k, null, null);
     }
 
     public static MappingAction http(HttpReq r) {
         return r == null ? of(Action.NONE)
-                : new MappingAction(null, null, null, null, null, null, null, null, null, null, r);
+                : new MappingAction(null, null, null, null, null, null, null,
+                null, null, null, r, null);
     }
 
     public static MappingAction of(Action action) {
@@ -160,6 +173,7 @@ public final class MappingAction {
         if (spec == null || spec.isEmpty()) return of(Action.NONE);
         if (spec.startsWith(APP_PREFIX)) return app(spec.substring(APP_PREFIX.length()));
         if (spec.startsWith(MACRO_PREFIX)) return macro(spec.substring(MACRO_PREFIX.length()));
+        if (spec.startsWith(MENU_PREFIX)) return menu(dec(spec.substring(MENU_PREFIX.length())));
         if (spec.startsWith(ADB_PREFIX)) return adb(dec(spec.substring(ADB_PREFIX.length())));
         if (spec.startsWith(TCP_PREFIX)) {
             String[] parts = dec(spec.substring(TCP_PREFIX.length())).split("\n", 2);
@@ -204,6 +218,7 @@ public final class MappingAction {
     public String spec() {
         if (appPackage != null) return APP_PREFIX + appPackage;
         if (macroName != null) return MACRO_PREFIX + macroName;
+        if (menuName != null) return MENU_PREFIX + enc(menuName);
         if (adbCommand != null) return ADB_PREFIX + enc(adbCommand);
         if (tcpTarget != null) return TCP_PREFIX + enc(tcpTarget + "\n" + tcpPayload);
         if (intentSpec != null) return INTENT_PREFIX + enc(intentSpec.toString());
@@ -220,6 +235,7 @@ public final class MappingAction {
     public String title(android.content.Context c) {
         if (action != null) return action.title();
         if (macroName != null) return "Макрос: " + macroName;
+        if (menuName != null) return "Меню: " + menuName;
         if (adbCommand != null) return "ADB: " + adbCommand;
         if (tcpTarget != null) return "TCP: " + tcpTarget;
         if (intentSpec != null) return "Intent: " + intentSpec.optString("a", "?");
@@ -237,7 +253,7 @@ public final class MappingAction {
         return action != null && action != Action.NONE
                 || appPackage != null || macroName != null
                 || adbCommand != null || tcpTarget != null || intentSpec != null
-                || tap != null || key != null || http != null;
+                || tap != null || key != null || http != null || menuName != null;
     }
 
     /** Выполняет действие силами службы спецвозможностей. */
@@ -248,6 +264,10 @@ public final class MappingAction {
         }
         if (macroName != null) {
             Macros.run(svc, macroName);
+            return;
+        }
+        if (menuName != null) {
+            if (svc instanceof RemapService) ((RemapService) svc).showMenu(menuName);
             return;
         }
         if (adbCommand != null) {
@@ -278,6 +298,12 @@ public final class MappingAction {
         }
         Intent launch = AppLauncher.launchIntentForPackage(svc, appPackage);
         if (launch != null) RemapService.launch(svc, launch);
+    }
+
+    /** Intent по JSON-спеке {a,p,d,e} — общий для действия INTENT: и /intent. */
+    public static Intent launchIntentForSpec(JSONObject o) {
+        if (o == null || o.optString("a", null) == null) return null;
+        return intentFromSpec(o);
     }
 
     /** TCP-команда: сырые байты payload в сокет (строка → UTF-8). */

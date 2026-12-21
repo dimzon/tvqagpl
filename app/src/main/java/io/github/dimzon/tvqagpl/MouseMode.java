@@ -597,8 +597,13 @@ public final class MouseMode {
         }
     }
 
-    /** Свайп (жест пальцем). */
+    /** Свайп (жест пальцем) от курсора — длительность из настроек. */
     public void swipe(float x1, float y1, float x2, float y2) {
+        swipeAt(x1, y1, x2, y2, swipeMs());
+    }
+
+    /** Свайп по координатам с явной длительностью (для /touch c x2/y2). */
+    public void swipeAt(float x1, float y1, float x2, float y2, int ms) {
         if (shellOnly()) {
             shellSwipe(x1, y1, x2, y2);
             return;
@@ -607,7 +612,7 @@ public final class MouseMode {
         p.moveTo(x1, y1);
         p.lineTo(x2, y2);
         if (!gesture(new GestureDescription.Builder()
-                .addStroke(new StrokeDescription(p, 0, swipeMs())).build())
+                .addStroke(new StrokeDescription(p, 0, ms)).build())
                 && Shell.available(svc)) {
             shellSwipe(x1, y1, x2, y2);
         }
