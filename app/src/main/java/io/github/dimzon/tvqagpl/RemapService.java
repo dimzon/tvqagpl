@@ -39,6 +39,7 @@ import android.view.accessibility.AccessibilityEvent;
 import android.widget.Button;
 import android.widget.GridLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -687,6 +688,7 @@ public final class RemapService extends AccessibilityService {
             if (nightView != null) toggleNight();
             if (blackView != null) toggleBlack();
             if (mouse != null && mouse.isOn()) mouse.close();
+            if (recentView != null) hideRecent();
         });
     }
 
@@ -744,6 +746,28 @@ public final class RemapService extends AccessibilityService {
         // Часы открыты: любая кнопка закрывает (экранное время без управления).
         if (clockView != null) {
             if (event.getAction() == KeyEvent.ACTION_DOWN) hideClock();
+            return true;
+        }
+
+        // Недавние приложения: D-pad ведёт, OK запускает, BACK закрывает.
+        if (recentView != null) {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
+            if (code == KeyEvent.KEYCODE_BACK) {
+                hideRecent();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_UP) {
+                moveRecentFocus(-1);
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                moveRecentFocus(1);
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
+                activateRecent();
+                return true;
+            }
             return true;
         }
 
@@ -968,6 +992,106 @@ public final class RemapService extends AccessibilityService {
                 + "  uptime " + (up / 3600) + ":" + String.format("%02d", up / 60 % 60)
                 + "\nApp: " + (fgPackage.isEmpty() ? "—" : fgPackage)
                 + "\nIP: " + (ip == null || ip.isEmpty() ? "—" : ip);
+    }
+
+    // ------------------------------------------------------ недавние приложения
+
+    private android.view.ViewGroup recentView;
+    private final ArrayList<Button> recentButtons = new ArrayList<>();
+    private final ArrayList<String> recentPkgs = new ArrayList<>();
+    private int recentFocus;
+
+    /** Оверлей недавних приложений: вертикальный список (любой поток). */
+    public void toggleRecent() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post(this::toggleRecent);
+            return;
+        }
+        if (recentView != null) {
+            hideRecent();
+            return;
+        }
+        java.util.List<String> pkgs = RecentApps.all(this);
+        if (pkgs.isEmpty()) {
+            android.widget.Toast.makeText(this, "Нет недавних приложений",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        hidePanel();
+        if (mouse != null) mouse.close();
+        hideRecent();
+        int pad = dp(16);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(0xEE14101F);
+        root.setPadding(pad, pad, pad, pad);
+        TextView title = new TextView(this);
+        title.setText("Недавние приложения");
+        title.setTextSize(16);
+        root.addView(title, margin());
+        recentButtons.clear();
+        recentPkgs.clear();
+        recentFocus = 0;
+        for (String pkg : pkgs) {
+            Intent li = AppLauncher.launchIntentForPackage(this, pkg);
+            if (li == null) continue;
+            Button b = new Button(this);
+            b.setAllCaps(false);
+            b.setText(AppLauncher.labelOf(this, pkg));
+            final Intent launch = li;
+            b.setOnClickListener(v -> {
+                hideRecent();
+                RemapService.launch(this, launch);
+            });
+            root.addView(b, margin());
+            recentButtons.add(b);
+            recentPkgs.add(pkg);
+        }
+        if (recentButtons.isEmpty()) return;
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.CENTER;
+        ScrollView sc = new ScrollView(this);
+        sc.addView(root);
+        getSystemService(WindowManager.class).addView(sc, lp);
+        recentView = sc;
+        applyRecentFocus();
+    }
+
+    void hideRecent() {
+        if (recentView == null) return;
+        try {
+            getSystemService(WindowManager.class).removeView(recentView);
+        } catch (Exception ignored) {
+        }
+        recentView = null;
+        recentButtons.clear();
+        recentPkgs.clear();
+    }
+
+    private void moveRecentFocus(int delta) {
+        if (recentButtons.isEmpty()) return;
+        recentFocus = Math.max(0, Math.min(recentButtons.size() - 1, recentFocus + delta));
+        applyRecentFocus();
+    }
+
+    private void applyRecentFocus() {
+        for (int i = 0; i < recentButtons.size(); i++) {
+            recentButtons.get(i).setTextColor(
+                    i == recentFocus ? 0xFF4FC3F7 : 0xFFEDE9F7);
+        }
+    }
+
+    private void activateRecent() {
+        int i = recentFocus;
+        Intent li = i >= 0 && i < recentPkgs.size()
+                ? AppLauncher.launchIntentForPackage(this, recentPkgs.get(i)) : null;
+        hideRecent();
+        if (li != null) RemapService.launch(this, li);
     }
 
     // ------------------------------------------------------------ док приложений
@@ -1543,6 +1667,7 @@ public final class RemapService extends AccessibilityService {
         CharSequence pk = event.getPackageName();
         CharSequence cls = event.getClassName();
         if (pk == null || cls == null) return;
+        if (!fgPackage.isEmpty()) RecentApps.push(this, fgPackage);
         handler.post(() -> {
             checkLock();
             checkAppTriggers();

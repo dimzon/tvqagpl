@@ -337,6 +337,11 @@ public final class HttpApiServer {
                 return triggersJson();
             case "/api/multi/set":
                 return multiSet(q);
+            case "/api/recent":
+                return recentJson();
+            case "/api/recent/clear":
+                RecentApps.clear(context);
+                return new Response(200, "text/plain", "ok");
             case "/api/multi/delete":
                 return multiDelete(q);
             case "/api/multi":
@@ -806,6 +811,13 @@ public final class HttpApiServer {
             }
         }
         return new Response(200, "application/json", o.toString());
+    }
+
+    /** /api/recent — недавние приложения (пакеты в порядке убывания свежести). */
+    private Response recentJson() {
+        JSONArray arr = new JSONArray();
+        for (String pkg : RecentApps.all(context)) arr.put(pkg);
+        return new Response(200, "application/json", arr.toString());
     }
 
     /** /api/multi — combo/sequence записи. */

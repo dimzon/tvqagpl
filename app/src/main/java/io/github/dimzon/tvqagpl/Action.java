@@ -69,6 +69,10 @@ public enum Action {
     DOCK("Док приложений: показать/скрыть"),
     AFR("АФР: режим экрана (AFR:<режим>)"),
     AFR_AUTO("АФР: авто по замеру FPS"),
+    RECENTS_LIST("Недавние приложения: свой экран"),
+    STOP_ALL("Остановить все недавние приложения"),
+    FORCE_STOP("Убить переднее приложение"),
+    RESTART_APP("Перезапустить переднее приложение"),
     NIGHT_MODE("Фильтр экрана (ночной режим)"),
     SYSINFO("Системная информация: оверлей"),
     REBOOT("Перезагрузка устройства"),
@@ -165,6 +169,31 @@ public enum Action {
             case CLOSE_MENUS:
                 if (svc instanceof RemapService) ((RemapService) svc).closeOverlays();
                 break;
+            case RECENTS_LIST:
+                if (svc instanceof RemapService) ((RemapService) svc).toggleRecent();
+                break;
+            case STOP_ALL:
+                for (String pkg : RecentApps.all(svc)) {
+                    if (!pkg.equals(RemapService.fgPackage())) Shell.suBg("am force-stop " + pkg);
+                }
+                break;
+            case FORCE_STOP: {
+                String fg = RemapService.fgPackage();
+                if (fg != null && !fg.isEmpty()) Shell.suBg("am force-stop " + fg);
+                break;
+            }
+            case RESTART_APP: {
+                String fg = RemapService.fgPackage();
+                if (fg != null && !fg.isEmpty()) {
+                    Intent li = AppLauncher.launchIntentForPackage(svc, fg);
+                    if (li != null) {
+                        Shell.suBg("am force-stop " + fg);
+                        SystemClock.sleep(300);
+                        RemapService.launch(svc, li);
+                    }
+                }
+                break;
+            }
             case WIFI_TOGGLE:
                 Shell.suBg("sh -c 'if [ \"$(settings get global wifi_on)\" = 1 ]; "
                         + "then svc wifi disable; else svc wifi enable; fi'");

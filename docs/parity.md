@@ -59,7 +59,7 @@ input_events, web_widgets).
 | [ADB] Clean all apps cache | ✅ | Action.CLEAN_CACHE (`pm trim-caches`) |
 | Toggle system info overlay | ✅ | SYSINFO (RAM/uptime/app/IP); layout-режимы tvQA (3 стиля, форматные строки) — нет |
 | AFR One-click / display modes | 🟡 | AFR:<режим> (UI-автоматизация настроек дисплея, как tvQA) + AFR_AUTO (замер FPS по SurfaceFlinger --latency) + `/api/display`; варианты BugTracker/TIVO нет; авто-переключение по переднему приложению нет |
-| Recent apps screen / Prev app / Stop all / Restart app / Force stop | ❌ | только системный RECENTS и {previous_package} |
+| Recent apps screen / Stop all / Force stop / Restart | 🟡 | RECENTS_LIST (оверлей-список), STOP_ALL (su force-stop), FORCE_STOP, RESTART_APP; RecentApps.java хранит список; Prev app = {previous_package} |
 | Gamepad service (cursor/game режимы) | ❌ | не реализовано (док gamepad_service) |
 | Night mode (+ On/Off, black screen) | ✅ | NIGHT_MODE, BLACK_SCREEN |
 | Volume buttons fix | ❌ | не реализовано |
