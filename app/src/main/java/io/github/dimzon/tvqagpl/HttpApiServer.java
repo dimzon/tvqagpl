@@ -229,24 +229,28 @@ public final class HttpApiServer {
                 }
             }
             // Тело POST/PUT: JSON-объект доливает параметры (строка запроса старше).
+            String rawBody = null;
             if (contentLength > 0 && (method.equals("POST") || method.equals("PUT"))) {
-                char[] body = new char[Math.min(contentLength, 65536)];
+                char[] body = new char[Math.min(contentLength, 1048576)];
                 int read = 0;
                 while (read < body.length) {
                     int n = in.read(body, read, body.length - read);
                     if (n < 0) break;
                     read += n;
                 }
+                rawBody = new String(body, 0, read);
                 try {
-                    org.json.JSONObject o = new org.json.JSONObject(
-                            new String(body, 0, read));
+                    org.json.JSONObject o = new org.json.JSONObject(rawBody);
                     for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) {
                         String k = it.next();
                         if (!query.containsKey(k)) query.put(k, String.valueOf(o.opt(k)));
                     }
                 } catch (Exception ignored) {
-                    // Не JSON — тело игнорируем.
+                    // Не JSON — тело игнорируем (кроме /api/backup, см. route).
                 }
+            }
+            if (path.equals("/api/backup") && rawBody != null) {
+                query.put("__body", rawBody);
             }
             Response r = path.equals("/") ? webRemote() : route(path, query);
             respond(socket, r);
@@ -325,6 +329,8 @@ public final class HttpApiServer {
                 return ignoreSet(q);
             case "/api/display":
                 return displayJson();
+            case "/api/backup":
+                return q.containsKey("restore") ? backupRestore(q) : backupDump();
             case "/api/lock/set":
                 return lockSet(q);
             case "/api/lock-info":
@@ -661,6 +667,83 @@ public final class HttpApiServer {
             }
         }
         return new Response(503, "application/json", "{\"error\":\"service_not_running\"}");
+    }
+
+    /** Хранилища, входящие в бэкап. */
+    private static final String[] BACKUP_STORES = {"settings", "mappings", "macros",
+            "custom_actions", "menus", "lock", "sleep_timer", "vars_globals"};
+
+    /** /api/backup — дамп всех хранилищ (JSON с типами значений). */
+    private Response backupDump() {
+        JSONObject root = new JSONObject();
+        try {
+            JSONObject stores = new JSONObject();
+            for (String store : BACKUP_STORES) {
+                JSONObject so = new JSONObject();
+                for (Map.Entry<String, ?> e : context.getSharedPreferences(store,
+                        Context.MODE_PRIVATE).getAll().entrySet()) {
+                    Object v = e.getValue();
+                    JSONObject jv = new JSONObject();
+                    if (v instanceof Integer) jv.put("t", "i");
+                    else if (v instanceof Long) jv.put("t", "l");
+                    else if (v instanceof Boolean) jv.put("t", "b");
+                    else jv.put("t", "s");
+                    jv.put("v", String.valueOf(v));
+                    so.put(e.getKey(), jv);
+                }
+                stores.put(store, so);
+            }
+            root.put("app", "tvQaGPL");
+            root.put("version", context.getPackageManager().getPackageInfo(
+                    context.getPackageName(), 0).versionName);
+            root.put("stores", stores);
+        } catch (Exception e) {
+            return err(500, "dump_failed");
+        }
+        return new Response(200, "application/json", root.toString());
+    }
+
+    /**
+     * POST /api/backup?restore=1 с телом-дампом от /api/backup — очистить
+     * хранилища и записать значения с сохранением типов.
+     */
+    private Response backupRestore(Map<String, String> q) {
+        String body = q.get("__body");
+        if (body == null || body.isEmpty()) return err(400, "missing_body");
+        try {
+            JSONObject root = new JSONObject(body);
+            JSONObject stores = root.getJSONObject("stores");
+            for (String store : BACKUP_STORES) {
+                if (!stores.has(store)) continue;
+                SharedPreferences sp = context.getSharedPreferences(store, Context.MODE_PRIVATE);
+                sp.edit().clear().apply();
+                JSONObject so = stores.getJSONObject(store);
+                SharedPreferences.Editor ed = sp.edit();
+                for (java.util.Iterator<String> it = so.keys(); it.hasNext(); ) {
+                    String key = it.next();
+                    JSONObject jv = so.getJSONObject(key);
+                    String t = jv.optString("t", "s");
+                    String v = jv.optString("v", "");
+                    switch (t) {
+                        case "i":
+                            ed.putInt(key, Integer.parseInt(v));
+                            break;
+                        case "l":
+                            ed.putLong(key, Long.parseLong(v));
+                            break;
+                        case "b":
+                            ed.putBoolean(key, Boolean.parseBoolean(v));
+                            break;
+                        default:
+                            ed.putString(key, v);
+                    }
+                }
+                ed.apply();
+            }
+        } catch (Exception e) {
+            return err(400, "bad_backup");
+        }
+        return new Response(200, "text/plain", "ok");
     }
 
     /** /api/display — режимы дисплея, активный режим и замер FPS по контенту. */

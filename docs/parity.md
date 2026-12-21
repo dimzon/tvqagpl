@@ -41,13 +41,13 @@ input_events, web_widgets).
 | Power dialog | ✅ | Action.POWER_DIALOG + настройка «курсор после диалога» |
 | Open settings | ✅ | Action.OPEN_SETTINGS |
 | Go to sleep | ✅ | Action.GO_TO_SLEEP (KEYCODE_SLEEP 223) |
-| Take a screenshot | 🟡 | есть HTTP `/screenshot` (su); действия-«снять скриншот в файл» нет |
+| Take a screenshot | ✅ | SCREENSHOT → screencap в /sdcard + HTTP `/screenshot` |
 | Reboot / Power off / Recovery | ✅/❌ | REBOOT проверен; SHUTDOWN код есть, живьём не испытан; RECOVERY не испытан |
-| Toggle Wi-Fi / Bluetooth | ❌ | нет BT/Wi-Fi-железа на стенде; grep BluetoothAdapter → 0 |
+| Toggle Wi-Fi / Bluetooth | ✅ | WIFI_TOGGLE/BT_TOGGLE через `svc` (проверено: Wi-Fi 1→0→1, BT ON→OFF→ON на .24) |
 | Change screen orientation / Screensaver | ❌ | N/A для ТВ-бокса (док actions__action) |
 | Assistant (voice/keyboard) | ❌ | ACTION_VOICE_ASSIST не заведён |
-| Media buttons (play/pause/next/prev/stop/ff/rew) | 🟡 | служба: MEDIA_PLAY_PAUSE/NEXT/PREV; FF/REW/PLAY/PAUSE/STOP — через performKeycode/KEY:, отдельных Action-имён нет |
-| Swipes (standalone действия) | 🟡 | HTTP `/swipe`, `/mouse?swipe=`, курсор; отдельных Action-имён SWIPE_* нет |
+| Media buttons (play/pause/next/prev/stop/ff/rew) | ✅ | Action MEDIA_PLAY/PAUSE/STOP/FF/REW + PLAY_PAUSE/NEXT/PREV |
+| Swipes (standalone действия) | ✅ | SWIPE_UP/DOWN/LEFT/RIGHT (полноэкранный `input swipe`) + HTTP `/swipe` |
 | Keycode-эмуляция (произвольный код, leankey/ADB) | ✅ | KeyEvents, `/keyevent` (action/long/repeat/meta); adb-фолбэк |
 | Cursor (toggle/open/close/координаты) | ✅ | MouseMode, MOUSE/MOUSE_ON/MOUSE_OFF/MOUSE_PICK; док actions__features |
 | Bluetooth manager | ❌ | нет BT на стенде (док custom__bt_audio_device) |
@@ -67,7 +67,7 @@ input_events, web_widgets).
 | Ignore remapping in chosen apps | ✅ | `/api/ignore?apps=`, {tvqa.ignoring} |
 | Enable/disable tvQA service | ❌ | не реализовано |
 | Restart ADB service | ❌ | наш adblib переподключается сам; действия нет |
-| Close any menu | 🟡 | каждый наш оверлей закрывается BACK; действия «закрыть всё» нет |
+| Close any menu | ✅ | CLOSE_MENUS закрывает все наши оверлеи (кроме лока) |
 
 ## 3. Свои действия (Custom actions, Features → intents/taps/adb/…)
 
@@ -129,7 +129,7 @@ input_events, web_widgets).
 | Интенты в non-exported activity | ✅ | INTENT {p,n} + Shell.launchIntent (--es) |
 | ADB-клиент без root (adblib) | ✅ | AdbClient (CNXN/AUTH RSA, shell:) |
 | Отправка Input event на удалённое устройство | ✅ | KEY:host|… (легаси-HTTP /keyevent цели) |
-| Backup/Restore | ❌ | не реализовано |
+| Backup/Restore | ✅ | /api/backup (GET дамп с типами; POST ?restore=1 восстанавливает 8 хранилищ; проверен раундтрип) |
 | Триггеры (app fg/bg, logcat, расписание, BT-connect) | ❌ | trigger_actions tvQA; у нас только sleep-таймер и Constraints |
 
 ## 7. Каналы, шорткаты, прочее

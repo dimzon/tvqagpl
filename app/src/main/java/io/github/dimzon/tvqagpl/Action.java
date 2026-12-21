@@ -48,6 +48,20 @@ public enum Action {
     REC_START("Запись экрана: начать"),
     REC_STOP("Запись экрана: остановить"),
     CLEAN_CACHE("Очистить кэш всех приложений (ADB)"),
+    SCREENSHOT("Скриншот в /sdcard"),
+    ASSISTANT("Ассистент (голосовой)"),
+    CLOSE_MENUS("Закрыть все наши оверлеи"),
+    WIFI_TOGGLE("Wi-Fi: вкл/выкл"),
+    BT_TOGGLE("Bluetooth: вкл/выкл"),
+    MEDIA_PLAY("Медиа: играть"),
+    MEDIA_PAUSE("Медиа: пауза"),
+    MEDIA_STOP("Медиа: стоп"),
+    MEDIA_FF("Медиа: вперёд (FF)"),
+    MEDIA_REW("Медиа: назад (REW)"),
+    SWIPE_UP("Свайп по экрану: вверх"),
+    SWIPE_DOWN("Свайп по экрану: вниз"),
+    SWIPE_LEFT("Свайп по экрану: влево"),
+    SWIPE_RIGHT("Свайп по экрану: вправо"),
     MAPPING_ON("Ремаппинг: включить"),
     MAPPING_OFF("Ремаппинг: выключить"),
     MAPPING_TOGGLE("Ремаппинг: переключить"),
@@ -140,6 +154,83 @@ public enum Action {
             case CLEAN_CACHE:
                 Shell.su("pm trim-caches 999999999999");
                 break;
+            case SCREENSHOT:
+                Shell.suBg("screencap /sdcard/tvqagpl_shot_"
+                        + System.currentTimeMillis() + ".png");
+                break;
+            case ASSISTANT:
+                RemapService.launch(svc, new Intent("android.intent.action.VOICE_ASSIST"));
+                break;
+            case CLOSE_MENUS:
+                if (svc instanceof RemapService) ((RemapService) svc).closeOverlays();
+                break;
+            case WIFI_TOGGLE:
+                Shell.suBg("sh -c 'if [ \"$(settings get global wifi_on)\" = 1 ]; "
+                        + "then svc wifi disable; else svc wifi enable; fi'");
+                break;
+            case BT_TOGGLE:
+                Shell.suBg("sh -c 'if [ \"$(settings get global bluetooth_on)\" = 1 ]; "
+                        + "then svc bluetooth disable; else svc bluetooth enable; fi'");
+                break;
+            case MEDIA_PLAY:
+                am.dispatchMediaKeyEvent(new KeyEvent(SystemClock.uptimeMillis(),
+                        SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN,
+                        KeyEvent.KEYCODE_MEDIA_PLAY, 0));
+                am.dispatchMediaKeyEvent(new KeyEvent(SystemClock.uptimeMillis(),
+                        SystemClock.uptimeMillis(), KeyEvent.ACTION_UP,
+                        KeyEvent.KEYCODE_MEDIA_PLAY, 0));
+                break;
+            case MEDIA_PAUSE:
+                am.dispatchMediaKeyEvent(new KeyEvent(SystemClock.uptimeMillis(),
+                        SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN,
+                        KeyEvent.KEYCODE_MEDIA_PAUSE, 0));
+                am.dispatchMediaKeyEvent(new KeyEvent(SystemClock.uptimeMillis(),
+                        SystemClock.uptimeMillis(), KeyEvent.ACTION_UP,
+                        KeyEvent.KEYCODE_MEDIA_PAUSE, 0));
+                break;
+            case MEDIA_STOP:
+                am.dispatchMediaKeyEvent(new KeyEvent(SystemClock.uptimeMillis(),
+                        SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN,
+                        KeyEvent.KEYCODE_MEDIA_STOP, 0));
+                am.dispatchMediaKeyEvent(new KeyEvent(SystemClock.uptimeMillis(),
+                        SystemClock.uptimeMillis(), KeyEvent.ACTION_UP,
+                        KeyEvent.KEYCODE_MEDIA_STOP, 0));
+                break;
+            case MEDIA_FF:
+                am.dispatchMediaKeyEvent(new KeyEvent(SystemClock.uptimeMillis(),
+                        SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN,
+                        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, 0));
+                am.dispatchMediaKeyEvent(new KeyEvent(SystemClock.uptimeMillis(),
+                        SystemClock.uptimeMillis(), KeyEvent.ACTION_UP,
+                        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, 0));
+                break;
+            case MEDIA_REW:
+                am.dispatchMediaKeyEvent(new KeyEvent(SystemClock.uptimeMillis(),
+                        SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN,
+                        KeyEvent.KEYCODE_MEDIA_REWIND, 0));
+                am.dispatchMediaKeyEvent(new KeyEvent(SystemClock.uptimeMillis(),
+                        SystemClock.uptimeMillis(), KeyEvent.ACTION_UP,
+                        KeyEvent.KEYCODE_MEDIA_REWIND, 0));
+                break;
+            case SWIPE_UP:
+            case SWIPE_DOWN:
+            case SWIPE_LEFT:
+            case SWIPE_RIGHT: {
+                android.util.DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+                int w = dm.widthPixels, h = dm.heightPixels;
+                int cx = w / 2, cy = h / 2, amp = h / 4;
+                int x1 = cx, y1 = cy, x2 = cx, y2 = cy;
+                if (this == SWIPE_UP) y1 = cy + amp;
+                if (this == SWIPE_UP) y2 = cy - amp;
+                if (this == SWIPE_DOWN) y1 = cy - amp;
+                if (this == SWIPE_DOWN) y2 = cy + amp;
+                if (this == SWIPE_LEFT) x1 = w - amp;
+                if (this == SWIPE_LEFT) x2 = amp;
+                if (this == SWIPE_RIGHT) x1 = amp;
+                if (this == SWIPE_RIGHT) x2 = w - amp;
+                Shell.su("input swipe " + x1 + " " + y1 + " " + x2 + " " + y2 + " 300");
+                break;
+            }
             case MAPPING_ON:
             case MAPPING_OFF:
             case MAPPING_TOGGLE:

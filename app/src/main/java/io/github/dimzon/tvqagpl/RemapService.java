@@ -548,6 +548,20 @@ public final class RemapService extends AccessibilityService {
         return true; // при локе всё остальное глотаем
     }
 
+    /** Закрыть все наши оверлеи (кроме лока) — действие CLOSE_MENUS. Любой поток. */
+    public void closeOverlays() {
+        handler.post(() -> {
+            if (panelView != null) hidePanel();
+            if (clockView != null) hideClock();
+            if (menuView != null) hideMenu();
+            if (widgetView != null) hideWebWidget();
+            if (sysInfoView != null) toggleSysInfo();
+            if (nightView != null) toggleNight();
+            if (blackView != null) toggleBlack();
+            if (mouse != null && mouse.isOn()) mouse.close();
+        });
+    }
+
     static boolean lockActive() {
         RemapService s = instance;
         return s != null && s.lockView != null;
