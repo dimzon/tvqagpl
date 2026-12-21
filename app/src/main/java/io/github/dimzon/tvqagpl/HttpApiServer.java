@@ -323,6 +323,8 @@ public final class HttpApiServer {
                 return testMapping(q);
             case "/api/ignore":
                 return ignoreSet(q);
+            case "/api/display":
+                return displayJson();
             case "/api/lock/set":
                 return lockSet(q);
             case "/api/lock-info":
@@ -659,6 +661,44 @@ public final class HttpApiServer {
             }
         }
         return new Response(503, "application/json", "{\"error\":\"service_not_running\"}");
+    }
+
+    /** /api/display — режимы дисплея, активный режим и замер FPS по контенту. */
+    private Response displayJson() {
+        JSONObject o = new JSONObject();
+        String dump = Shell.suOut("dumpsys display");
+        try {
+            java.util.regex.Matcher modes = java.util.regex.Pattern
+                    .compile("\\{id=(\\d+), width=(\\d+), height=(\\d+), fps=([0-9.]+)\\}")
+                    .matcher(dump != null ? dump : "");
+            java.util.LinkedHashMap<Integer, org.json.JSONObject> byId = new java.util.LinkedHashMap<>();
+            java.util.regex.Matcher active = java.util.regex.Pattern
+                    .compile("mActiveModeId=(\\d+)").matcher(dump != null ? dump : "");
+            int activeId = active.find() ? Integer.parseInt(active.group(1)) : -1;
+            while (modes.find()) {
+                JSONObject m = new JSONObject();
+                int id = Integer.parseInt(modes.group(1));
+                m.put("id", id);
+                m.put("w", Integer.parseInt(modes.group(2)));
+                m.put("h", Integer.parseInt(modes.group(3)));
+                double fps = Double.parseDouble(modes.group(4));
+                m.put("fps", Math.round(fps));
+                m.put("active", id == activeId);
+                byId.put(id, m);
+            }
+            org.json.JSONArray arr = new org.json.JSONArray();
+            for (JSONObject m : byId.values()) arr.put(m);
+            o.put("modes", arr);
+            int fps = Afr.measureFps();
+            o.put("content_fps", fps);
+            o.put("content_mode", fps > 0 ? Afr.modeForFps(fps) : "");
+        } catch (Exception e) {
+            try {
+                o.put("error", String.valueOf(e));
+            } catch (Exception ignored) {
+            }
+        }
+        return new Response(200, "application/json", o.toString());
     }
 
     /** /api/ignore?apps=<пакет,пакет> — полное отключение ремаппинга в приложениях. */

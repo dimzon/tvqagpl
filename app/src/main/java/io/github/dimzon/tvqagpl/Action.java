@@ -53,6 +53,7 @@ public enum Action {
     MAPPING_TOGGLE("Ремаппинг: переключить"),
     BLACK_SCREEN("Чёрный экран (без сна)"),
     AFR("АФР: режим экрана (AFR:<режим>)"),
+    AFR_AUTO("АФР: авто по замеру FPS"),
     NIGHT_MODE("Фильтр экрана (ночной режим)"),
     SYSINFO("Системная информация: оверлей"),
     REBOOT("Перезагрузка устройства"),
@@ -152,6 +153,14 @@ public enum Action {
             case AFR:
                 // Режим приходит спекой AFR:<режим> (MappingAction); голое имя
                 // действия из старых сохранений — не делаем ничего.
+                break;
+            case AFR_AUTO:
+                // One-click AFR: меряем FPS контента и включаем ближайший режим;
+                // 30fps -> 60 Гц (2:2), 25 -> 50 Гц.
+                new Thread(() -> {
+                    int fps = Afr.measureFps();
+                    if (fps > 0) Afr.run(svc, Afr.modeForFps(fps));
+                }, "tvQaGPL-AfrAuto").start();
                 break;
             case NIGHT_MODE:
                 if (svc instanceof RemapService) ((RemapService) svc).toggleNight();

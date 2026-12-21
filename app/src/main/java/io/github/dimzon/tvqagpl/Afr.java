@@ -55,6 +55,63 @@ public final class Afr {
         }, "tvQaGPL-Afr").start();
     }
 
+    /**
+     * Замер FPS по контенту: медиана интервалов_PRESENT кадров из
+     * `dumpsys SurfaceFlinger --latency` за выборку. Возвращает 24/25/30/50/60
+     * или 0, если кадров нет.
+     */
+    public static int measureFps() {
+        String out = Shell.suOut("dumpsys SurfaceFlinger --latency");
+        if (out == null || out.isEmpty()) return 0;
+        java.util.ArrayList<Long> gaps = new java.util.ArrayList<>();
+        long prev = -1;
+        for (String line : out.split("\n")) {
+            String[] col = line.trim().split("\\s+");
+            if (col.length < 2) continue;
+            try {
+                long ready = Long.parseLong(col[1]); // готовность кадра, нс
+                if (ready <= 0) continue;
+                if (prev > 0 && ready - prev > 0 && ready - prev < 500_000_000L) {
+                    gaps.add(ready - prev);
+                }
+                prev = ready;
+            } catch (NumberFormatException ignored) {
+                // Первая строка — служебная.
+            }
+        }
+        if (gaps.isEmpty()) return 0;
+        java.util.Collections.sort(gaps);
+        long medianNs = gaps.get(gaps.size() / 2);
+        double fps = 1_000_000_000.0 / medianNs;
+        int[] known = {24, 25, 30, 50, 60};
+        int best = 60;
+        double bestDiff = 1e9;
+        for (int k : known) {
+            double d = Math.abs(fps - k);
+            if (d < bestDiff) {
+                bestDiff = d;
+                best = k;
+            }
+        }
+        return best;
+    }
+
+    /** Строка режима экрана под замеренный FPS (амлогик-формат X3). */
+    public static String modeForFps(int fps) {
+        switch (fps) {
+            case 24:
+                return "1080p-24hz";
+            case 25:
+                return "1080p-50hz";
+            case 30:
+                return "1080p-60hz"; // 30fps -> 60 Гц (2:2)
+            case 50:
+                return "1080p-50hz";
+            default:
+                return "1080p-60hz";
+        }
+    }
+
     private static void sleep(long ms) {
         try {
             Thread.sleep(ms);

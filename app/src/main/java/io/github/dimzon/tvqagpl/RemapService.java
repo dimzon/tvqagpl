@@ -61,7 +61,7 @@ public final class RemapService extends AccessibilityService {
     private View panelView;
 
     /** Тайлы панели (последний — «закрыть»); фокус ведём сами по индексу. */
-    private final List<Button> panelButtons = new ArrayList<>();
+    private final List<android.view.View> panelButtons = new ArrayList<>();
     private int panelFocus;
 
     /** Синтетические коды getevent-назначений: 2000 + linux-сканкод. */
@@ -1427,9 +1427,10 @@ public final class RemapService extends AccessibilityService {
         }
         root.addView(grid, margin());
 
-        Button close = new Button(this);
-        close.setText("Закрыть панель");
-        close.setAllCaps(false);
+        android.widget.ImageButton close = new android.widget.ImageButton(this);
+        close.setImageResource(getResources().getIdentifier(
+                "panel_close", "drawable", getPackageName()));
+        close.setContentDescription("Закрыть панель");
         close.setOnClickListener(v -> hidePanel());
         root.addView(close, margin());
         panelButtons.add(close);
@@ -1496,21 +1497,23 @@ public final class RemapService extends AccessibilityService {
         MediaController.TransportControls tc = mc.getTransportControls();
         boolean playing = mc.getPlaybackState() != null
                 && mc.getPlaybackState().getState() == PlaybackState.STATE_PLAYING;
-        addPanelButton(row, "⏮", v -> tc.skipToPrevious());
-        addPanelButton(row, playing ? "⏸" : "▶", v -> {
-            if (playing) tc.pause(); else tc.play();
-        });
-        addPanelButton(row, "⏭", v -> tc.skipToNext());
-        addPanelButton(row, "■", v -> tc.stop());
+        addPanelButton(row, "Назад", "media_prev", v -> tc.skipToPrevious());
+        addPanelButton(row, playing ? "Пауза" : "Играть", playing ? "media_pause" : "media_play",
+                v -> {
+                    if (playing) tc.pause(); else tc.play();
+                });
+        addPanelButton(row, "Вперёд", "media_next", v -> tc.skipToNext());
+        addPanelButton(row, "Стоп", "media_stop", v -> tc.stop());
         block.addView(row, margin());
         root.addView(block);
     }
 
-    /** Транспортная кнопка медиа-блока: в сетке и в списке фокуса панели. */
-    private void addPanelButton(GridLayout row, String label,
+    /** Транспортная кнопка медиа-блока: иконка-глиф (вектор), в списке фокуса панели. */
+    private void addPanelButton(GridLayout row, String label, String glyph,
             android.view.View.OnClickListener onClick) {
-        Button b = new Button(this);
-        b.setText(label);
+        android.widget.ImageButton b = new android.widget.ImageButton(this);
+        b.setImageResource(getResources().getIdentifier(glyph, "drawable", getPackageName()));
+        b.setContentDescription(label);
         b.setOnClickListener(v -> {
             onClick.onClick(v);
             hidePanel();

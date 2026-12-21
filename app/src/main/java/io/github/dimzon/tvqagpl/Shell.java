@@ -86,6 +86,17 @@ public final class Shell {
             cmd.append(" -a ").append(intent.getAction());
             if (intent.getData() != null) cmd.append(" -d ").append(intent.getData());
         }
+        // Строковые extras (наши точки входа передают spec/macro).
+        android.os.Bundle ex = intent.getExtras();
+        if (ex != null) {
+            for (String key : ex.keySet()) {
+                Object v = ex.get(key);
+                if (v instanceof String) {
+                    cmd.append(" --es ").append(key).append(" \"")
+                            .append(v.toString().replace("\"", "\\\"")).append('"');
+                }
+            }
+        }
         return su(cmd.toString());
     }
 

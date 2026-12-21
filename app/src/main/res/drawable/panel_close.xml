@@ -1,0 +1,9 @@
+<!-- Сгенерировано tools/icons/gen_icons.py — не править руками. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:pathData="M6,6 L18,18 L16.5,19.5 L4.5,7.5 Z" android:fillColor="#EDE9F7"/>
+    <path android:pathData="M18,6 L6,18 L4.5,16.5 L16.5,4.5 Z" android:fillColor="#EDE9F7"/>
+</vector>

@@ -369,9 +369,12 @@ public final class MappingAction {
         if (launch != null) RemapService.launch(svc, launch);
     }
 
-    /** Intent по JSON-спеке {a,p,d,e} — общий для действия INTENT: и /intent. */
+    /** Intent по JSON-спеке {a,p,d,e,n} — общий для действия INTENT: и /intent. */
     public static Intent launchIntentForSpec(JSONObject o) {
-        if (o == null || o.optString("a", null) == null) return null;
+        if (o == null) return null;
+        boolean hasAction = o.optString("a", null) != null;
+        boolean hasComponent = o.optString("p", null) != null && o.optString("n", null) != null;
+        if (!hasAction && !hasComponent) return null;
         return intentFromSpec(o);
     }
 
@@ -392,11 +395,21 @@ public final class MappingAction {
         }
     }
 
-    /** Intent по JSON-спеке {a,p,d,e}. */
+    /**
+     * Intent по JSON-спеке {a,p,d,e,n}: a — action, p — пакет, d — data,
+     * n — класс (компонент: открывает и non-exported activity, am start идёт
+     * от root/shell), e — строковые extras {ключ:значение}. Достаточно «p»+«n»
+     * без action (запуск конкретного activity).
+     */
     private static Intent intentFromSpec(JSONObject o) {
-        Intent i = new Intent(o.optString("a", null));
+        String action = o.optString("a", null);
+        Intent i = new Intent(action);
         String p = o.optString("p", null);
         if (p != null && !p.isEmpty()) i.setPackage(p);
+        String n = o.optString("n", null);
+        if (n != null && !n.isEmpty() && p != null && !p.isEmpty()) {
+            i.setClassName(p, n.startsWith(".") ? p + n : n);
+        }
         String d = o.optString("d", null);
         if (d != null && !d.isEmpty()) i.setData(Uri.parse(d));
         JSONObject e = o.optJSONObject("e");
