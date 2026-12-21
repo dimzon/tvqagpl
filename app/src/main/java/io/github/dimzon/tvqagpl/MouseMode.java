@@ -119,6 +119,12 @@ public final class MouseMode {
     /** OK удержан дольше долгого порога — долгий клик уже отправлен. */
     private boolean longPressed;
 
+    /** Режим перетаскивания: долгий OK захватил (grabX, grabY), OK отпускает. */
+    private boolean dragging;
+    private int grabX, grabY;
+    /** Есть ли input draganddrop (проверяется один раз). */
+    private static volatile Boolean hasDrag;
+
     private long highlightUntil;
     private final Runnable refresh = this::invalidate;
 
@@ -255,6 +261,7 @@ public final class MouseMode {
         if (view == null) return;
         stopHold();
         handler.removeCallbacks(longFire);
+        dragging = false;
         okDown = false;
         pick = false;
         launchKey = -1;
@@ -493,7 +500,7 @@ public final class MouseMode {
         handler.postDelayed(moveTick, TICK_MS);
     }
 
-    /** OK: клик на отпускании; удержание дольше долгого порога — долгий клик. */
+    /** OK: клик на отпускании; удержание дольше долгого порога — долгий клик/захват. */
     private void onOk(boolean down, boolean repeat) {
         if (down) {
             if (repeat || okDown) return;
@@ -507,6 +514,15 @@ public final class MouseMode {
         okDown = false;
         handler.removeCallbacks(longFire);
         if (longPressed) return; // долгий клик уже ушёл
+        if (dragging) {
+            // Отпустить: один draganddrop от точки захвата до текущего курсора.
+            dragging = false;
+            final int gx = grabX, gy = grabY, tx = x, ty = y;
+            SHELL.execute(() -> Shell.su("input draganddrop " + gx + " " + gy
+                    + " " + tx + " " + ty + " 300"));
+            highlight();
+            return;
+        }
         if (pick) {
             prefs(svc).edit().putInt(PREF_PICK_X, x).putInt(PREF_PICK_Y, y).apply();
             Toast.makeText(svc, "Координаты: " + x + ", " + y, Toast.LENGTH_LONG).show();
@@ -651,7 +667,29 @@ public final class MouseMode {
         if (!okDown) return;
         longPressed = true;
         if (pick) return; // в режиме снятия координат долгий OK ничего не нажимает
+        // Shell-канал умеет draganddrop — долгий OK захватывает, OK отпускает
+        // одним перетаскиванием (непрерывный drag без инжектора невозможен).
+        if (inputHasDrag()) {
+            dragging = true;
+            grabX = x;
+            grabY = y;
+            highlight();
+            Toast.makeText(svc, "Захват: переместите и нажмите OK",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
         tap(x, y, true);
+    }
+
+    /** Поддерживает ли input перетаскивание (проверка один раз). */
+    private static boolean inputHasDrag() {
+        Boolean v = hasDrag;
+        if (v == null) {
+            String help = Shell.suOut("input 2>&1");
+            v = help != null && help.contains("draganddrop");
+            hasDrag = v;
+        }
+        return v;
     }
 
     // ------------------------------------------------------------------ оверлей
