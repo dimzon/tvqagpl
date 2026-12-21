@@ -1671,7 +1671,8 @@ public final class HttpApiServer {
     }
 
     private static Response err(int status, String code) {
-        return new Response(status, "application/json", "{\"error\":\"" + code + "\"}");
+        return new Response(status, "application/json",
+                "{\"error\":\"" + code + "\",\"origin\":\"tvqagpl\"}");
     }
 
     /** /screenshot — PNG текущего экрана в теле ответа (su screencap). */
@@ -1703,6 +1704,8 @@ public final class HttpApiServer {
         String head = "HTTP/1.1 " + r.status + " " + reason(r.status) + "\r\n"
                 + "Content-Type: " + r.contentType + charsetSuffix + "\r\n"
                 + "Content-Length: " + bytes.length + "\r\n"
+                + "X-App: tvQaGPL\r\n"
+                + "Server: tvQaGPL\r\n"
                 + "Connection: close\r\n\r\n";
         out.write(head.getBytes(StandardCharsets.UTF_8));
         out.write(bytes);
