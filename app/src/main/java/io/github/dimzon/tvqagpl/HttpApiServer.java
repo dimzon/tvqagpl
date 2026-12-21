@@ -321,6 +321,10 @@ public final class HttpApiServer {
                 return actionTest(q);
             case "/api/test-mapping":
                 return testMapping(q);
+            case "/api/lock/set":
+                return lockSet(q);
+            case "/api/lock-info":
+                return lockInfo();
             case "/api/clock":
                 return clockCity(q);
             case "/api/vars":
@@ -567,14 +571,80 @@ public final class HttpApiServer {
         return new Response(200, "text/plain", "ok");
     }
 
+    /**
+     * Совместимость с tvQA: имена секций (таблицы Room оригинала) → наши
+     * префиксы спек. Именованные действия всех «создаваемых» видов живут
+     * в нашем реестре ACT:, макросы — MACRO:, приложения — APP:.
+     */
+    private static final Map<String, String> TVQA_SECTIONS = new java.util.HashMap<>();
+
+    static {
+        TVQA_SECTIONS.put("macros", MappingAction.MACRO_PREFIX);
+        TVQA_SECTIONS.put("app", MappingAction.APP_PREFIX);
+        TVQA_SECTIONS.put("system_app", MappingAction.APP_PREFIX);
+        for (String section : new String[]{"intents", "tap_screen", "adb_commands",
+                "requests", "input_events", "tcp_commands", "tcp", "http_requests",
+                "http", "shortcuts", "delays", "bt_device_actions", "web_widgets"}) {
+            TVQA_SECTIONS.put(section, MappingAction.ACT_PREFIX);
+        }
+    }
+
+    /** Спека tvQA (ActionModel JSON {a:секция,b:uid} или «секция:uid») → наша спека. */
+    private static String tvqaToSpec(String tvqa) {
+        if (tvqa == null || tvqa.isEmpty()) return null;
+        String section, uid;
+        if (tvqa.startsWith("{")) {
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(tvqa);
+                section = o.optString("a", null);
+                uid = o.optString("b", null);
+                if (section == null || section.isEmpty()) return null;
+            } catch (Exception e) {
+                return null;
+            }
+        } else {
+            int colon = tvqa.indexOf(':');
+            if (colon <= 0) return null;
+            section = tvqa.substring(0, colon);
+            uid = tvqa.substring(colon + 1);
+        }
+        String prefix = TVQA_SECTIONS.get(section);
+        if (prefix != null) return prefix + uid;
+        // Специальные секции tvQA без наших аналогов-реестров.
+        if ("accessibility".equals(section)) {
+            return "go_to_sleep".equals(uid) ? "GO_TO_SLEEP" : null;
+        }
+        if ("media".equals(section)) {
+            return "MEDIA_" + uid.toUpperCase(java.util.Locale.ROOT);
+        }
+        return "shutdown".equals(section) ? "REBOOT" : null;
+    }
+
     /** Исполнение действия по спеке (для тестов и интеграций). */
     private Response testAction(Map<String, String> q) {
         String spec = q.get("spec") != null ? q.get("spec")
-                : q.get("app") != null ? MappingAction.APP_PREFIX + q.get("app") : null;
+                : q.get("app") != null ? MappingAction.APP_PREFIX + q.get("app")
+                : q.get("section") != null && q.get("uid") != null
+                ? tvqaToSpec(q.get("section") + ":" + q.get("uid"))
+                : q.get("tvqa") != null ? tvqaToSpec(q.get("tvqa")) : null;
+        // Тело POST в стиле tvQA: одиночный ключ-секция со значением uid
+        // ({"macros":"test"}); строка запроса старше.
+        if (spec == null) {
+            for (Map.Entry<String, String> e : q.entrySet()) {
+                String prefix = TVQA_SECTIONS.get(e.getKey());
+                if (prefix != null) {
+                    spec = prefix + e.getValue();
+                    break;
+                }
+            }
+        }
         if (spec == null || spec.isEmpty()) {
             return new Response(400, "application/json", "{\"error\":\"missing_spec\"}");
         }
         MappingAction a = MappingAction.parse(spec);
+        if (!a.hasEffect()) {
+            return err(400, "unknown_section");
+        }
         if (RemapService.isRunning()) {
             a.perform(RemapService.peekInstance());
             return new Response(200, "text/plain", "ok");
@@ -587,6 +657,54 @@ public final class HttpApiServer {
             }
         }
         return new Response(503, "application/json", "{\"error\":\"service_not_running\"}");
+    }
+
+    /** /api/lock/set?pin=&apps=a,b&timeout_min= — лок приложений (pin пустой — выкл). */
+    private Response lockSet(Map<String, String> q) {
+        SharedPreferences p = context.getSharedPreferences("lock", Context.MODE_PRIVATE);
+        String pin = q.get("pin");
+        // Пустой pin — отключить лок.
+        if (pin != null && !pin.isEmpty() && !pin.matches("[0-9]{1,8}")) return err(400, "bad_pin");
+        String apps = q.get("apps");
+        if (apps != null) {
+            for (String pkg : apps.split(",")) {
+                if (!pkg.trim().isEmpty() && !pkg.trim().matches("[A-Za-z0-9_.]+")) {
+                    return err(400, "bad_apps");
+                }
+            }
+        }
+        long timeout = 1;
+        if (q.containsKey("timeout_min")) {
+            try {
+                timeout = Long.parseLong(q.get("timeout_min").trim());
+            } catch (NumberFormatException e) {
+                return err(400, "bad_number");
+            }
+            if (timeout < 0 || timeout > 1440) return err(400, "out_of_range");
+        }
+        SharedPreferences.Editor e = p.edit();
+        if (pin != null) e.putString("pin", pin);
+        if (apps != null) e.putString("apps", apps);
+        e.putLong("timeout_min", timeout).apply();
+        // Лок выключен (или приложение убрано из списка) — оверлей долой сразу.
+        if (pin != null && pin.isEmpty()) RemapService.dismissLock();
+        return lockInfo();
+    }
+
+    /** /api/lock-info — состояние лока приложений. */
+    private Response lockInfo() {
+        SharedPreferences p = context.getSharedPreferences("lock", Context.MODE_PRIVATE);
+        JSONObject o = new JSONObject();
+        try {
+            String pin = p.getString("pin", "");
+            o.put("enabled", !pin.isEmpty());
+            o.put("pin_len", pin.length());
+            o.put("apps", p.getString("apps", ""));
+            o.put("timeout_min", p.getLong("timeout_min", 1));
+            o.put("active", RemapService.lockActive());
+        } catch (Exception ignored) {
+        }
+        return new Response(200, "application/json", o.toString());
     }
 
     /** /api/clock?city= — город wttr.in для часов (пусто — без погоды). */

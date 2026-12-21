@@ -248,7 +248,9 @@ public final class Vars {
             case "overlay.dock_open":
             case "overlay.dialpad_open":
             case "lock.active":
+                return String.valueOf(RemapService.lockActive());
             case "recorder.active":
+                return String.valueOf(!nvl(Shell.suOut("pgrep screenrecord")).isEmpty());
             case "tvqa.ignoring":
                 return "false";
             case "tvqa.mapping_enabled":
@@ -282,6 +284,9 @@ public final class Vars {
                 return String.valueOf(cpuLoad());
             case "weather.temp":
                 return RemapService.cachedWeather();
+            case "app.locked":
+                if (arg == null) return null;
+                return String.valueOf(RemapService.appLocked(c, arg));
             case "app.installed":
                 if (arg == null) return null;
                 try {

@@ -49,6 +49,16 @@ public final class Shell {
         }
     }
 
+    /** su -c без ожидания завершения (для долгих процессов вроде screenrecord). */
+    public static boolean suBg(String command) {
+        try {
+            Runtime.getRuntime().exec(new String[]{"su", "-c", command});
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** su -c команда с захватом stdout; null — не удалось. */
     public static String suOut(String command) {
         try {

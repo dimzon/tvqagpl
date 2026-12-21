@@ -346,9 +346,188 @@ public final class RemapService extends AccessibilityService {
         return svc.performGlobalAction(action);
     }
 
+    // ------------------------------------------------------------------ лок приложений
+
+    private static final String LOCK_PREFS = "lock";
+    private LinearLayout lockView;
+    private TextView lockDots;
+    private String lockEntry = "";
+    /** Приложение, разблокированное последним, и до какого времени пускает. */
+    private String lockFg = "";
+    private long lockUntil;
+
+    private static android.content.SharedPreferences lockPrefs(Context c) {
+        return c.getApplicationContext().getSharedPreferences(LOCK_PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** Проверить переднее приложение: заблокировано и не разблокировано недавно? */
+    private void checkLock() {
+        // Ушли с заблокированного приложения (оно умерло) — лок больше не нужен.
+        if (lockView != null && !isLockedFg()) {
+            hideLock(0);
+            return;
+        }
+        if (lockView != null || lockPrefs(this).getString("pin", "").isEmpty()) return;
+        String pin = lockPrefs(this).getString("pin", "");
+        String apps = lockPrefs(this).getString("apps", "");
+        if (pin.isEmpty() || apps.isEmpty() || fgPackage.isEmpty()) return;
+        boolean locked = false;
+        for (String pkg : apps.split(",")) {
+            if (pkg.trim().equals(fgPackage)) {
+                locked = true;
+                break;
+            }
+        }
+        if (!locked) return;
+        if (fgPackage.equals(lockFg) && SystemClock.elapsedRealtime() < lockUntil) return;
+        showLock();
+    }
+
+    /** Переднее приложение входит в список лока. */
+    private boolean isLockedFg() {
+        String apps = lockPrefs(this).getString("apps", "");
+        if (apps.isEmpty() || fgPackage.isEmpty()) return false;
+        for (String pkg : apps.split(",")) {
+            if (pkg.trim().equals(fgPackage)) return true;
+        }
+        return false;
+    }
+
+    /** Оверлей ввода PIN: гасит экран приложения, пульт ведёт ввод (главный поток). */
+    private void showLock() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post(this::showLock);
+            return;
+        }
+        WindowManager wm = getSystemService(WindowManager.class);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(android.view.Gravity.CENTER);
+        root.setBackgroundColor(0xEE100C1A);
+        TextView hint = new TextView(this);
+        hint.setText("Приложение защищено. Введите PIN");
+        hint.setTextSize(18);
+        hint.setTextColor(0xFFEDE9F7);
+        hint.setGravity(android.view.Gravity.CENTER);
+        root.addView(hint, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        lockDots = new TextView(this);
+        lockDots.setText("");
+        lockDots.setTextSize(48);
+        lockDots.setTextColor(0xFF4FC3F7);
+        lockDots.setGravity(android.view.Gravity.CENTER);
+        root.addView(lockDots, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        wm.addView(root, lp);
+        lockView = root;
+        lockEntry = "";
+        Log.d(TAG, "lock shown for " + fgPackage);
+    }
+
+    private void hideLock(long unlockForMs) {
+        if (lockView == null) return;
+        WindowManager wm = getSystemService(WindowManager.class);
+        try {
+            wm.removeView(lockView);
+        } catch (Exception ignored) {
+        }
+        lockView = null;
+        lockFg = fgPackage;
+        lockUntil = SystemClock.elapsedRealtime() + unlockForMs;
+        Log.d(TAG, "unlocked " + fgPackage);
+    }
+
+    /** Клавиша при открытом локе; true — поглощена. */
+    private boolean lockKey(KeyEvent event) {
+        if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
+        int code = event.getKeyCode();
+        // Цифры: 0-9 (7..16) и numpad 0-9 (144..153).
+        int digit = -1;
+        if (code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9) {
+            digit = code - KeyEvent.KEYCODE_0;
+        } else if (code >= KeyEvent.KEYCODE_NUMPAD_0 && code <= KeyEvent.KEYCODE_NUMPAD_9) {
+            digit = code - KeyEvent.KEYCODE_NUMPAD_0;
+        }
+        String pin = lockPrefs(this).getString("pin", "");
+        long timeoutMin = lockPrefs(this).getLong("timeout_min", 1);
+        if (digit >= 0) {
+            lockEntry += String.valueOf(digit);
+            if (lockEntry.length() > pin.length()) lockEntry = lockEntry.substring(1);
+            StringBuilder dots = new StringBuilder();
+            for (int i = 0; i < lockEntry.length(); i++) dots.append('•');
+            lockDots.setText(dots);
+            return true;
+        }
+        if (code == KeyEvent.KEYCODE_BACK) {
+            lockEntry = "";
+            lockDots.setText("");
+            return true;
+        }
+        if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
+            if (lockEntry.equals(pin)) {
+                hideLock(timeoutMin * 60_000L);
+            } else {
+                lockEntry = "";
+                lockDots.setText("✗");
+                handler.postDelayed(() -> {
+                    if (lockDots != null) lockDots.setText("");
+                }, 700);
+            }
+            return true;
+        }
+        return true; // при локе всё остальное глотаем
+    }
+
+    static boolean lockActive() {
+        RemapService s = instance;
+        return s != null && s.lockView != null;
+    }
+
+    /** Лок выключен через API — снять оверлей немедленно (не ждать смены окна). */
+    static void dismissLock() {
+        RemapService s = instance;
+        if (s == null) return;
+        s.handler.post(() -> {
+            if (s.lockView != null) {
+                WindowManager wm = s.getSystemService(WindowManager.class);
+                try {
+                    wm.removeView(s.lockView);
+                } catch (Exception ignored) {
+                }
+                s.lockView = null;
+            }
+        });
+    }
+
+    /** Приложение в списке лока (для {app.locked:<pkg>}). */
+    static boolean appLocked(Context c, String pkg) {
+        String apps = lockPrefs(c).getString("apps", "");
+        for (String one : apps.split(",")) {
+            if (one.trim().equals(pkg)) return true;
+        }
+        return false;
+    }
+
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
+
+        // Лок приложений: пульт целиком уходит во ввод PIN.
+        if (lockView != null && lockKey(event)) return true;
+
+        // Веб-виджет: BACK закрывает, прочие кнопки уходят в систему.
+        if (widgetView != null) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_BACK) {
+                hideWebWidget();
+            }
+            return true;
+        }
 
         // Часы открыты: любая кнопка закрывает (экранное время без управления).
         if (clockView != null) {
@@ -546,6 +725,60 @@ public final class RemapService extends AccessibilityService {
                 + "  uptime " + (up / 3600) + ":" + String.format("%02d", up / 60 % 60)
                 + "\nApp: " + (fgPackage.isEmpty() ? "—" : fgPackage)
                 + "\nIP: " + (ip == null || ip.isEmpty() ? "—" : ip);
+    }
+
+    // ------------------------------------------------------------ веб-виджет
+
+    private LinearLayout widgetView;
+    private android.webkit.WebView widgetWeb;
+
+    /** Оверлей-виджет с web-страницей (URL); BACK закрывает (любой поток). */
+    public void showWebWidget(String url) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post(() -> showWebWidget(url));
+            return;
+        }
+        hideWebWidget();
+        try {
+            LinearLayout root = new LinearLayout(this);
+            android.webkit.WebView web = new android.webkit.WebView(this);
+            web.getSettings().setJavaScriptEnabled(true);
+            web.setBackgroundColor(0xFF14101F);
+            root.addView(web, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT);
+            getSystemService(WindowManager.class).addView(root, lp);
+            widgetView = root;
+            widgetWeb = web;
+            web.loadUrl(url);
+            Log.d(TAG, "web widget shown");
+        } catch (Exception e) {
+            Log.d(TAG, "web widget failed: " + e);
+        }
+    }
+
+    void hideWebWidget() {
+        if (widgetView == null) return;
+        try {
+            getSystemService(WindowManager.class).removeView(widgetView);
+        } catch (Exception ignored) {
+        }
+        if (widgetWeb != null) {
+            widgetWeb.loadUrl("about:blank");
+            widgetWeb.destroy();
+            widgetWeb = null;
+        }
+        widgetView = null;
+        Log.d(TAG, "web widget hidden");
+    }
+
+    boolean widgetOn() {
+        return widgetView != null;
     }
 
     // ------------------------------------------------------------ погода в часах
@@ -954,6 +1187,7 @@ public final class RemapService extends AccessibilityService {
         CharSequence pk = event.getPackageName();
         CharSequence cls = event.getClassName();
         if (pk == null || cls == null) return;
+        handler.post(this::checkLock);
         String p = pk.toString();
         // Окна IME и системные всплушки шлют то же событие; приложение узнаём по
         // имени activity в его же пакете (dxidev…/dxidev….HomeActivity).

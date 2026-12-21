@@ -44,6 +44,9 @@ public enum Action {
     MOUSE_OFF("Курсор (мышь): выключить"),
     MOUSE_PICK("Курсор: снять координаты"),
     POWER_DIALOG("Диалог питания: показать"),
+    GO_TO_SLEEP("Сон (экран гаснет сейчас)"),
+    REC_START("Запись экрана: начать"),
+    REC_STOP("Запись экрана: остановить"),
     NIGHT_MODE("Фильтр экрана (ночной режим)"),
     SYSINFO("Системная информация: оверлей"),
     REBOOT("Перезагрузка устройства"),
@@ -117,6 +120,15 @@ public enum Action {
             case POWER_DIALOG:
                 if (svc instanceof RemapService) ((RemapService) svc).powerDialog();
                 else svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG);
+                break;
+            case GO_TO_SLEEP:
+                Shell.su("input keyevent 223"); // KEYCODE_SLEEP
+                break;
+            case REC_START:
+                Shell.suBg("screenrecord --time-limit 180 /sdcard/tvqagpl_rec.mp4");
+                break;
+            case REC_STOP:
+                Shell.suBg("pkill -INT -f screenrecord");
                 break;
             case NIGHT_MODE:
                 if (svc instanceof RemapService) ((RemapService) svc).toggleNight();
