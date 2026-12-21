@@ -150,7 +150,7 @@ input_events, web_widgets).
 |---|---|---|
 | Тайминги нажатий | ✅ | /api/settings |
 | Use ADB for mouse / buttons / actions (backend) | ✅ | mouse_input=auto|gestures|shell|adb; AdbClient |
-| ADB speed up (персистентный демон) | ❌ | у нас одна команда = одно соединение (localhost, быстрее не требуется на стенде; tvQA-демон — отдельный механизм) |
+| ADB speed up (персистентное соединение) | ✅ | AdbClient: одно TCP-соединение переиспользуется (создаётся при первом exec, переподключение при обрыве) |
 | ADB killing apps / recent apps | ❌ | нет экрана недавних |
 | ADB port / restore / delay / fix permissions / check connection | 🟡 | порт настраивается; {adb.connected}/{adb.backend}; остальное — N/A для adblib-клиента |
 | Ignore apps | ✅ | /api/ignore |

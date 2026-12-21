@@ -58,30 +58,57 @@ public final class AdbClient {
     private AdbClient() {
     }
 
+    /** Персистентное соединение (создаётся лениво, переиспользуется). */
+    private static Socket sharedSocket;
+    private static OutputStream sharedOut;
+    private static InputStream sharedIn;
+    private static boolean authorized;
+    private static byte[] cachedPriv;
+    private static byte[] cachedPub;
+
     /**
-     * Одна shell-команда через ADB; stdout в ответе, null — не подключилось.
-     * Синхронно в потоке вызывающего (наш фоновый поток).
+     * Одна shell-команда через персистентное ADB-соединение; stdout в ответе,
+     * null — не подключилось. Соединение создаётся при первом вызове и
+     * переиспользуется; при обрыве — переподключение на следующем вызове.
      */
     public static synchronized String exec(Context c, String command, long timeoutMs) {
         try {
-            byte[] priv = keyBytes(c, KEY_PRIV);
-            byte[] pub = keyBytes(c, KEY_PUB);
-            if (priv == null || pub == null) return null;
-            Socket s = new Socket();
-            s.connect(new InetSocketAddress(HOST, PORT), 2000);
-            s.setSoTimeout(2000);
-            try {
-                OutputStream out = s.getOutputStream();
-                InputStream in = s.getInputStream();
-                if (!handshake(out, in, priv, pub, timeoutMs)) return null;
-                ByteArrayOutputStream result = runService(out, in, "shell:" + command, timeoutMs);
-                return result.toString("UTF-8");
-            } finally {
-                s.close();
+            if (cachedPriv == null) {
+                cachedPriv = keyBytes(c, KEY_PRIV);
+                cachedPub = keyBytes(c, KEY_PUB);
             }
+            if (sharedSocket == null || sharedSocket.isClosed() || !authorized) {
+                closeShared();
+                sharedSocket = new Socket();
+                sharedSocket.connect(new InetSocketAddress(HOST, PORT), 2000);
+                sharedSocket.setSoTimeout(2000);
+                sharedOut = sharedSocket.getOutputStream();
+                sharedIn = sharedSocket.getInputStream();
+                if (!handshake(sharedOut, sharedIn, cachedPriv, cachedPub, timeoutMs)) {
+                    closeShared();
+                    return null;
+                }
+                authorized = true;
+            }
+            ByteArrayOutputStream result = runService(sharedOut, sharedIn,
+                    "shell:" + command, timeoutMs);
+            return result.toString("UTF-8");
         } catch (Exception e) {
+            closeShared();
             return null;
         }
+    }
+
+    /** Закрыть персистентное соединение (переподключение на следующем exec). */
+    private static void closeShared() {
+        try {
+            if (sharedSocket != null) sharedSocket.close();
+        } catch (Exception ignored) {
+        }
+        sharedSocket = null;
+        sharedOut = null;
+        sharedIn = null;
+        authorized = false;
     }
 
     /** Есть ли adbd на localhost:5555 (быстрая попытка без затрат). */
