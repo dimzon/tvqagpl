@@ -337,6 +337,13 @@ public final class HttpApiServer {
                 return sysInfoLayout(q);
             case "/api/sysinfo-prefs":
                 return sysInfoPrefs(q);
+            case "/api/icon/set":
+                return iconSet(q);
+            case "/api/icon/clear":
+                return iconClear(q);
+            case "/api/icon/list":
+                return new Response(200, "application/json",
+                        ActionIcons.list(context).toString());
             case "/api/clock-prefs":
                 return clockPrefs(q);
             case "/api/dock-prefs":
@@ -1112,6 +1119,25 @@ public final class HttpApiServer {
             ed.putString("sysinfo_pos", pos);
         }
         ed.apply();
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** /api/icon/set?slot=&name= — файловая иконка действия (icons/&lt;name&gt;.png). */
+    private Response iconSet(Map<String, String> q) {
+        String slot = q.get("slot");
+        String name = q.get("name");
+        if (slot == null || slot.isEmpty()) return err(400, "missing_slot");
+        if (name == null || !ActionIcons.set(context, slot, name)) {
+            return err(400, "bad_name_or_missing_file");
+        }
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** /api/icon/clear?slot= — убрать иконку слота. */
+    private Response iconClear(Map<String, String> q) {
+        String slot = q.get("slot");
+        if (slot == null || slot.isEmpty()) return err(400, "missing_slot");
+        ActionIcons.clear(context, slot);
         return new Response(200, "text/plain", "ok");
     }
 

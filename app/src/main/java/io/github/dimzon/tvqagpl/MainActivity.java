@@ -193,6 +193,12 @@ public final class MainActivity extends Activity {
         add.setOnClickListener(v -> addMapping());
         root.addView(add, margin());
 
+        Button labelButton = new Button(this);
+        labelButton.setAllCaps(false);
+        labelButton.setText("Label у назначения");
+        labelButton.setOnClickListener(v -> editLabelDialog());
+        root.addView(labelButton, margin());
+
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
         setContentView(scroll);
@@ -204,6 +210,35 @@ public final class MainActivity extends Activity {
         setIntent(intent);
         applyIntentEdits(intent);
         refresh();
+    }
+
+    /** Диалог правки Label первого назначения выбранной кнопки (IME). */
+    private void editLabelDialog() {
+        int key = KeyCatalog.SOURCE_KEYCODES[keyIndex];
+        Mappings.Press press = kindSel[0] > 0 ? Mappings.Press.CLICK
+                : kindSel[1] > 0 ? Mappings.Press.LONG
+                : kindSel[2] > 0 ? Mappings.Press.DOUBLE
+                : Mappings.Press.CLICK;
+        if (Mappings.entries(this, key, press).isEmpty()) {
+            android.widget.Toast.makeText(this,
+                    "Сначала назначьте действие на кнопку",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setText(Mappings.labelOf(this, key, press));
+        input.setSelection(input.getText().length());
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Label: " + keyLabel(key))
+                .setView(input)
+                .setPositiveButton("OK", (d, w) -> {
+                    Mappings.setLabel(this, key, press,
+                            input.getText().toString().trim());
+                    refresh();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     /** Intent-API: add_key/add_press/add_action/add_app, remove_key. */

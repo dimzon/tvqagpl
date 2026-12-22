@@ -689,6 +689,7 @@ public final class RemapService extends AccessibilityService {
     public void closeOverlays() {
         handler.post(() -> {
             if (panelView != null) hidePanel();
+            if (dockView != null) hideDock();
             if (clockView != null) hideClock();
             if (menuView != null) hideMenu();
             if (listMenuView != null) hideListMenu();
@@ -1295,6 +1296,13 @@ public final class RemapService extends AccessibilityService {
             Button tile = new Button(this);
             tile.setAllCaps(false);
             tile.setText(AppLauncher.label(this, ri));
+            try {
+                android.graphics.drawable.Drawable di =
+                        getPackageManager().getActivityIcon(new ComponentName(ri.activityInfo.packageName, ri.activityInfo.name));
+                di.setBounds(0, 0, dp(24), dp(24));
+                tile.setCompoundDrawables(di, null, null, null);
+            } catch (Exception ignored) {
+            }
             final Intent li = AppLauncher.launchIntent(ri);
             tile.setOnClickListener(v -> {
                 hideDock();
@@ -1584,6 +1592,12 @@ public final class RemapService extends AccessibilityService {
                 Button b = new Button(this);
                 b.setAllCaps(false);
                 b.setText(a.title(this));
+                android.graphics.drawable.Drawable ic =
+                        ActionIcons.get(this, items.optString(i, ""));
+                if (ic != null) {
+                    ic.setBounds(0, 0, dp(28), dp(28));
+                    b.setCompoundDrawables(null, ic, null, null);
+                }
                 b.setOnClickListener(v -> activateMenuItem());
                 // Вертикаль: кнопки во всю ширину; горизонталь: равные доли строки.
                 LinearLayout.LayoutParams lp = vertical
@@ -2219,6 +2233,13 @@ public final class RemapService extends AccessibilityService {
             Button tile = new Button(this);
             tile.setText(AppLauncher.label(this, ri));
             tile.setAllCaps(false);
+            try {
+                android.graphics.drawable.Drawable ai =
+                        getPackageManager().getActivityIcon(new ComponentName(ri.activityInfo.packageName, ri.activityInfo.name));
+                ai.setBounds(0, 0, dp(28), dp(28));
+                tile.setCompoundDrawables(null, ai, null, null);
+            } catch (Exception ignored) {
+            }
             tile.setOnClickListener(v -> {
                 hidePanel();
                 launch(this, AppLauncher.launchIntent(ri));

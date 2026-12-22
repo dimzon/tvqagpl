@@ -201,6 +201,21 @@ public final class Mappings {
         save(c, keyCode, press, list);
     }
 
+    /** Label первой записи вида нажатия ("" — нет метки). */
+    public static String labelOf(Context c, int keyCode, Press press) {
+        List<Entry> list = entries(c, keyCode, press);
+        return list.isEmpty() ? "" : list.get(0).label;
+    }
+
+    /** Проставить label первой записи вида нажатия (false — назначений нет). */
+    public static boolean setLabel(Context c, int keyCode, Press press, String label) {
+        List<Entry> list = entries(c, keyCode, press);
+        if (list.isEmpty()) return false;
+        list.get(0).label = label == null ? "" : label;
+        save(c, keyCode, press, list);
+        return true;
+    }
+
     /** Заменяет запись по индексу или добавляет новую; возвращает индекс записи. */
     public static int putEntry(Context c, int keyCode, Press press, Entry entry, Integer index) {
         List<Entry> list = entries(c, keyCode, press);
