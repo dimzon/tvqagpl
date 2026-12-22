@@ -339,6 +339,45 @@ public final class HttpApiServer {
                 return sysInfoPrefs(q);
             case "/api/icon/set":
                 return iconSet(q);
+            case "/api/mouse/scroll": {
+                try {
+                    float dx = Float.parseFloat(q.getOrDefault("dx", "0"));
+                    float dy = Float.parseFloat(q.getOrDefault("dy", "0"));
+                    float x = Float.parseFloat(q.getOrDefault("x", "960"));
+                    float y = Float.parseFloat(q.getOrDefault("y", "540"));
+                    boolean ok = MouseInjector.scroll(context, dx, dy, x, y);
+                    return new Response(200, "text/plain", ok ? "ok" : "daemon_down");
+                } catch (NumberFormatException e) {
+                    return err(400, "bad_number");
+                }
+            }
+            case "/api/mouse/hover": {
+                try {
+                    float x = Float.parseFloat(q.getOrDefault("x", "960"));
+                    float y = Float.parseFloat(q.getOrDefault("y", "540"));
+                    boolean ok = MouseInjector.hover(context, x, y);
+                    return new Response(200, "text/plain", ok ? "ok" : "daemon_down");
+                } catch (NumberFormatException e) {
+                    return err(400, "bad_number");
+                }
+            }
+            case "/api/mouse/joy": {
+                try {
+                    float ax = Float.parseFloat(q.getOrDefault("x", "0"));
+                    float ay = Float.parseFloat(q.getOrDefault("y", "0"));
+                    float rx = Float.parseFloat(q.getOrDefault("rx", "0"));
+                    float rz = Float.parseFloat(q.getOrDefault("rz", "0"));
+                    boolean ok = MouseInjector.joy(context, ax, ay, rx, rz);
+                    return new Response(200, "text/plain", ok ? "ok" : "daemon_down");
+                } catch (NumberFormatException e) {
+                    return err(400, "bad_number");
+                }
+            }
+            case "/api/mouse/injector":
+                if (on(q, "on")) MouseInjector.start(context);
+                else MouseInjector.stop();
+                return new Response(200, "text/plain",
+                        "injector " + (MouseInjector.alive() ? "up" : "down"));
             case "/api/icon/clear":
                 return iconClear(q);
             case "/api/icon/list":
