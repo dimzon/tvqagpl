@@ -1159,6 +1159,10 @@ public final class RemapService extends AccessibilityService {
                 hideDock();
                 RemapService.launch(this, li);
             });
+            tile.setOnLongClickListener(v -> {
+                showDockContextMenu(ri);
+                return true;
+            });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             int m = dp(6);
@@ -1177,6 +1181,33 @@ public final class RemapService extends AccessibilityService {
         getSystemService(WindowManager.class).addView(root, lp);
         dockView = root;
         applyDockFocus();
+    }
+
+    /** Контекстное меню дока: Force stop / Uninstall / App info (long-press). */
+    private void showDockContextMenu(android.content.pm.ResolveInfo ri) {
+        String pkg = ri.activityInfo.packageName;
+        String label = AppLauncher.label(this, ri).toString();
+        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this,
+                android.R.style.Theme_Material_Dialog_Alert);
+        builder.setTitle(label);
+        String[] options = {"Force stop", "Uninstall", "App info"};
+        builder.setItems(options, (dialog, which) -> {
+            if (which == 0) {
+                Shell.suBg("am force-stop " + pkg);
+            } else if (which == 1) {
+                Shell.suBg("pm uninstall " + pkg);
+            } else if (which == 2) {
+                Shell.suBg("am start -a android.settings.APPLICATION_DETAILS_DETAILS -d package:" + pkg);
+            }
+            dialog.dismiss();
+        });
+        builder.setNegativeButton("Отмена", null);
+        handler.post(() -> {
+            try {
+                builder.show();
+            } catch (Exception ignored) {
+            }
+        });
     }
 
     void hideDock() {
