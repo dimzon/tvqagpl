@@ -136,7 +136,7 @@ input_events, web_widgets).
 
 | Фича tvQA | Статус | Наш код / ссылка |
 |---|---|---|
-| Каналы лаунчера с иконками (channel icons) | ❌ | нет TV Provider |
+| Каналы лаунчера с иконками | ❌ N/A стенд | на .24 TvProvider отсутствует (content://android.tv не найден при leanback-фиче) и лаунчер без Leanback каналов; код TvInputService+Channel insert без живого провайдера не проверить — не коммичен (как BT) |
 | App shortcut / shortcuts | ❌ | ShortcutManager API 25+, нет проверяемых приложений |
 | Getevent-ремап UNKNOWN-кнопок | ✅ | GeteventReader + синтет-коды 2000+сканкод |
 | Запуск non-exported activity | ✅ | см. §6 |
