@@ -96,7 +96,16 @@ public final class Vars {
         if (v != null) return v;
         v = c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getString(name, null);
-        return v != null ? v : builtin(c, name);
+        if (v != null) return v;
+        // Динамическая глобальная: источник вычисляет значение на лету.
+        String dyn = c.getApplicationContext()
+                .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString("dyn:" + name, null);
+        if (dyn != null) {
+            String result = computeDyn(c, dyn);
+            if (result != null) return result;
+        }
+        return builtin(c, name);
     }
 
     public static Map<String, String> globals(Context c) {
@@ -453,6 +462,47 @@ public final class Vars {
 
     private static android.os.PowerManager power(Context c) {
         return (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
+    }
+
+    /**
+     * Динамическая глобальная: {"source":"adb","param":"cmd"} или
+     * {"source":"http","param":"url"} — вычислить значение на лету.
+     */
+    private static String computeDyn(Context c, String dynSpec) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(dynSpec);
+            String type = o.optString("source", "");
+            String param = expand(c, o.optString("param", ""));
+            if ("adb".equals(type)) {
+                String out = Shell.suOut(param);
+                return out != null ? out.trim() : "";
+            }
+            if ("http".equals(type)) {
+                java.net.HttpURLConnection cn = (java.net.HttpURLConnection)
+                        new java.net.URL(param).openConnection();
+                cn.setConnectTimeout(3000);
+                cn.setReadTimeout(3000);
+                java.io.BufferedReader r = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(cn.getInputStream(), "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                char[] buf = new char[1024];
+                int n;
+                while ((n = r.read(buf)) > 0 && sb.length() < 4096) sb.append(buf, 0, n);
+                r.close();
+                cn.disconnect();
+                return sb.toString().trim();
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    /** Задать динамический источник для глобальной. */
+    public static void setDynSource(Context c, String name, String type, String param) {
+        c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putString("dyn:" + name,
+                "{\"source\":\"" + type + "\",\"param\":\""
+                + param.replace("\"", "\\\"") + "\"}").apply();
     }
 
     private static String nvl(String s) {

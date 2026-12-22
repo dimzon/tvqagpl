@@ -195,6 +195,27 @@ public final class Macros {
             String r = Vars.expand(c, cond.optString("r", ""));
             String op = cond.optString("op", "equals");
             boolean met = compare(l, op, r);
+            // AND через массив "and" (все условия должны быть true)
+            org.json.JSONArray andArr = cond.optJSONArray("and");
+            if (andArr != null) {
+                for (int j = 0; j < andArr.length() && met; j++) {
+                    JSONObject ac = andArr.getJSONObject(j);
+                    String al = Vars.expand(c, ac.optString("l", ""));
+                    String ar = Vars.expand(c, ac.optString("r", ""));
+                    met = compare(al, ac.optString("op", "equals"), ar);
+                }
+            }
+            // OR через массив "or" (любое условие true)
+            org.json.JSONArray orArr = cond.optJSONArray("or");
+            if (!met && orArr != null) {
+                for (int j = 0; j < orArr.length(); j++) {
+                    JSONObject oc = orArr.getJSONObject(j);
+                    String ol = Vars.expand(c, oc.optString("l", ""));
+                    String orr = Vars.expand(c, oc.optString("r", ""));
+                    met = compare(ol, oc.optString("op", "equals"), orr);
+                    if (met) break;
+                }
+            }
             JSONArray branch = step.getJSONArray(met ? "then" : "else");
             // Запоминаем, куда вернуться после ветки, и уходим в неё.
             parents.push(new JSONArray[]{locals, steps});

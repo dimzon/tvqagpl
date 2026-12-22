@@ -370,6 +370,8 @@ public final class HttpApiServer {
                 return varSet(q);
             case "/api/var/delete":
                 return varDelete(q);
+            case "/api/var/dyn":
+                return varDyn(q);
             case "/api/settings":
                 return settings(q);
             case "/api/server":
@@ -1460,6 +1462,25 @@ public final class HttpApiServer {
         String value = q.get("value");
         Vars.setGlobal(context, name, value != null ? value : "");
         return varsJson();
+    }
+
+    /** /api/var/dyn?name=&source=adb|http&param= — динамический источник глобальной. */
+    private Response varDyn(Map<String, String> q) {
+        String name = q.get("name");
+        if (name == null || !name.matches("[A-Za-z0-9_]+")) return err(400, "bad_name");
+        String source = q.get("source");
+        String param = q.get("param");
+        if (source != null && !source.isEmpty() && param != null && !param.isEmpty()) {
+            Vars.setDynSource(context, name, source, param);
+            return new Response(200, "application/json",
+                    "{\"name\":\"" + name + "\",\"source\":\"" + source
+                    + "\",\"param\":\"" + param + "\"}");
+        }
+        // Без source — удалить динамический источник (переменная становится статической).
+        context.getApplicationContext()
+                .getSharedPreferences("vars_globals", Context.MODE_PRIVATE)
+                .edit().remove("dyn:" + name).apply();
+        return new Response(200, "text/plain", "ok");
     }
 
     /** /api/var/delete?name= — удалить глобальную переменную. */
