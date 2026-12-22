@@ -25,10 +25,25 @@ public final class AlarmReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null || !SleepTimer.ACTION_FIRE_SLEEP.equals(intent.getAction())) return;
-        if (!Shell.su("input keyevent 223")) { // 223 = KEYCODE_SLEEP
-            // Неявный фолбэк без инжекта невозможен — оставляем признак в prefs.
-            context.getSharedPreferences("sleep_timer", Context.MODE_PRIVATE)
-                    .edit().putBoolean("last_fire_failed", true).apply();
+        String action = context.getSharedPreferences("sleep_timer",
+                Context.MODE_PRIVATE).getString("sleep_action", "sleep");
+        switch (action) {
+            case "power":
+                Shell.su("input keyevent 26"); // KEYCODE_POWER
+                break;
+            case "power_off":
+                Shell.su("reboot -p");
+                break;
+            case "tv_power":
+                Shell.su("input keyevent 178"); // KEYCODE_TV_POWER
+                break;
+            default:
+                if (!Shell.su("input keyevent 223")) { // KEYCODE_SLEEP
+                    context.getSharedPreferences("sleep_timer",
+                            Context.MODE_PRIVATE).edit()
+                            .putBoolean("last_fire_failed", true).apply();
+                }
+                break;
         }
     }
 }

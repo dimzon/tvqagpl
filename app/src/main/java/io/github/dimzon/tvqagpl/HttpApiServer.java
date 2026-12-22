@@ -333,6 +333,10 @@ public final class HttpApiServer {
                 return q.containsKey("restore") ? backupRestore(q) : backupDump();
             case "/api/lock/set":
                 return lockSet(q);
+            case "/api/sleep-action":
+                return sleepAction(q);
+            case "/api/volume-fix":
+                return volumeFix(q);
             case "/api/triggers":
                 return triggersJson();
             case "/api/multi/set":
@@ -929,6 +933,38 @@ public final class HttpApiServer {
         Triggers.delete(context, uid);
         Triggers.rescheduleAll(context);
         return new Response(200, "text/plain", "ok");
+    }
+
+    /** /api/volume-fix?ms=250 — Volume buttons fix (0 = выкл). */
+    private Response volumeFix(Map<String, String> q) {
+        long ms = 0;
+        if (q.containsKey("ms")) {
+            try {
+                ms = Long.parseLong(q.get("ms").trim());
+            } catch (NumberFormatException e) {
+                return err(400, "bad_number");
+            }
+            if (ms < 0 || ms > 5000) return err(400, "out_of_range");
+        }
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .edit().putLong("volume_fix_ms", ms).apply();
+        return new Response(200, "text/plain", "ok " + ms + "ms");
+    }
+
+    /** /api/sleep-action?type=sleep|power|power_off|tv_power — действие сон-таймера. */
+    private Response sleepAction(Map<String, String> q) {
+        String type = q.get("type");
+        if (type != null && !type.isEmpty()) {
+            if (!"sleep".equals(type) && !"power".equals(type)
+                    && !"power_off".equals(type) && !"tv_power".equals(type)) {
+                return err(400, "bad_type");
+            }
+            context.getSharedPreferences("sleep_timer", Context.MODE_PRIVATE)
+                    .edit().putString("sleep_action", type).apply();
+        }
+        String cur = context.getSharedPreferences("sleep_timer",
+                Context.MODE_PRIVATE).getString("sleep_action", "sleep");
+        return new Response(200, "text/plain", cur);
     }
 
     /** /api/ignore?apps=<пакет,пакет> — полное отключение ремаппинга в приложениях. */

@@ -364,6 +364,12 @@ public final class RemapService extends AccessibilityService {
     }
 
     private String lastTrigFg = null;
+    private long lastVolumeAt;
+    /** Volume buttons fix: поглотить повторные volume-кнопки в окне (мс). */
+    private long volumeFixMs() {
+        return getSharedPreferences("settings", MODE_PRIVATE)
+                .getLong("volume_fix_ms", 0);
+    }
 
     /** Триггеры app_fg/app_bg: один прогон на фактическую смену приложения. */
     private void checkAppTriggers() {
@@ -1436,6 +1442,17 @@ public final class RemapService extends AccessibilityService {
         PressState st = presses.get(code);
         // Живые назначения: выключенные записи и записи с невыполненными
         // ограничителями не считаются — кнопка тогда проходит в систему.
+        // Volume buttons fix: подавляем дубли volume-кнопок в пределах окна.
+        if (volumeFixMs() > 0 && (code == KeyEvent.KEYCODE_VOLUME_UP
+                || code == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastVolumeAt < volumeFixMs()) {
+                lastVolumeAt = now;
+                return true;
+            }
+            lastVolumeAt = now;
+        }
+
         Mappings.Presses acts = Mappings.resolvePresses(this, code);
         if (acts.click == null && acts.longPress == null && acts.doublePress == null) {
             // Действующих назначений нет. Если машина успела увидеть DOWN,

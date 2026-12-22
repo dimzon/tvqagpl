@@ -167,14 +167,15 @@ public final class Macros {
                 value = nvl(Vars.builtin(c, Vars.expand(c, step.getString("token"))));
             } else if (step.has("expr")) {
                 value = evalExpr(c, Vars.expand(c, step.getString("expr")));
-            } else if (step.has("url")) {
-                value = httpBody(Vars.expand(c, step.getString("url")),
-                        step.optString("method", "GET"), Vars.expand(c, step.optString("body", "")));
+            } else if (step.has("http")) {
+                // HTTP-источник: спека как у HTTP-действия (метод\nURL\nзаголовки\n\nтело).
+                String httpSpec = Vars.expand(c, step.getString("http"));
+                value = HttpReq.fetchBody(httpSpec);
             } else {
                 value = Vars.expand(c, step.optString("value", ""));
             }
-            // global:1 — в глобальное хранилище (видно в /api/vars), иначе локальная.
-            if (step.optInt("global", 0) != 0) {
+            // scope: global | local (по умолчанию local)
+            if ("global".equals(step.optString("scope", "local"))) {
                 Vars.setGlobal(c, name, value);
             } else {
                 Vars.localPut(name, value);
@@ -319,6 +320,7 @@ public final class Macros {
 
         private double atom() {
             skip();
+            if (ch() == '-') { pos++; return -atom(); }
             if (ch() == '(') {
                 pos++;
                 double v = sum();
@@ -327,8 +329,48 @@ public final class Macros {
                 return v;
             }
             int st = pos;
+            if (Character.isLetter(ch())) {
+                int es = pos;
+                while (Character.isLetterOrDigit(ch()) || ch() == '_') pos++;
+                String fn = e.substring(es, pos).toUpperCase(java.util.Locale.ROOT);
+                skip();
+                if (ch() != '(') throw new NumberFormatException("expected ( after " + fn);
+                pos++;
+                double arg = sum();
+                skip();
+                if (ch() == ',') {
+                    pos++;
+                    double arg2 = sum();
+                    skip();
+                    return applyFn2(fn, arg, arg2);
+                }
+                if (ch() == ')') pos++;
+                return applyFn1(fn, arg);
+            }
+            int st2 = pos;
             while (Character.isDigit(ch()) || ch() == '.') pos++;
-            return Double.parseDouble(e.substring(st, pos));
+            return Double.parseDouble(e.substring(st2, pos));
+        }
+
+        private double applyFn1(String fn, double v) {
+            switch (fn) {
+                case "ABS": return Math.abs(v);
+                case "SQRT": return Math.sqrt(v);
+                case "ROUND": return Math.round(v);
+                case "FLOOR": return Math.floor(v);
+                case "CEILING": case "CEIL": return Math.ceil(v);
+                default: throw new NumberFormatException("unknown fn " + fn);
+            }
+        }
+
+        private double applyFn2(String fn, double a, double b) {
+            switch (fn) {
+                case "MIN": return Math.min(a, b);
+                case "MAX": return Math.max(a, b);
+                case "POW": return Math.pow(a, b);
+                case "ROUND": return Math.round(a * Math.pow(10, (int) b)) / Math.pow(10, (int) b);
+                default: throw new NumberFormatException("unknown fn2 " + fn);
+            }
         }
     }
 

@@ -70,7 +70,7 @@ final class HttpReq {
                 if (body.length() > 0) body.append('\n');
                 body.append(lines[i]);
             } else if (lines[i].trim().isEmpty()) {
-                inBody = true; // заголовки кончились
+                inBody = true;
             } else {
                 if (headers.length() > 0) headers.append('\n');
                 headers.append(lines[i]);
@@ -100,6 +100,45 @@ final class HttpReq {
         MappingAction.IO.execute(() -> send(method, u, h, b));
     }
 
+    /** Выполнить HTTP-спеку синхронно и вернуть тело ответа (для Set variable). */
+    static String fetchBody(String spec) {
+        HttpReq r = parse(spec);
+        if (r == null) return "";
+        try {
+            java.net.HttpURLConnection cn = (java.net.HttpURLConnection)
+                    new java.net.URL(r.url).openConnection();
+            cn.setRequestMethod(r.method);
+            cn.setConnectTimeout(4000);
+            cn.setReadTimeout(4000);
+            for (String line : r.headers.split("\n")) {
+                int colon = line.indexOf(':');
+                if (colon > 0) cn.setRequestProperty(line.substring(0, colon).trim(),
+                        line.substring(colon + 1).trim());
+            }
+            if (!r.body.isEmpty() && !"GET".equals(r.method)) {
+                byte[] payload = r.body.getBytes("UTF-8");
+                cn.setDoOutput(true);
+                cn.setFixedLengthStreamingMode(payload.length);
+                cn.getOutputStream().write(payload);
+            }
+            int code = cn.getResponseCode();
+            java.io.InputStream ins = code >= 400 ? cn.getErrorStream() : cn.getInputStream();
+            if (ins == null) return "";
+            java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(ins, "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            char[] cbuf = new char[2048];
+            int n;
+            while ((n = reader.read(cbuf)) > 0 && sb.length() < 65536) sb.append(cbuf, 0, n);
+            reader.close();
+            cn.disconnect();
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** Асинхронный HTTP: send() + лог. */
     static void send(String method, String url, String headers, String body) {
         try {
             HttpURLConnection cn = (HttpURLConnection) new URL(url).openConnection();
@@ -111,18 +150,15 @@ final class HttpReq {
                 if (colon > 0) cn.setRequestProperty(line.substring(0, colon).trim(),
                         line.substring(colon + 1).trim());
             }
-            // GET без тела: HttpURLConnection его и не принимает.
             if (!body.isEmpty() && !"GET".equals(method)) {
                 byte[] payload = body.getBytes("UTF-8");
                 cn.setDoOutput(true);
                 cn.setFixedLengthStreamingMode(payload.length);
-                try (OutputStream out = cn.getOutputStream()) {
-                    out.write(payload);
-                }
+                cn.getOutputStream().write(payload);
             }
             int code = cn.getResponseCode();
-            InputStream in = code >= 400 ? cn.getErrorStream() : cn.getInputStream();
-            if (in != null) in.close();
+            InputStream ins = code >= 400 ? cn.getErrorStream() : cn.getInputStream();
+            if (ins != null) ins.close();
             cn.disconnect();
             Log.d("tvQaGPL", "http " + method + " " + url + " -> " + code);
         } catch (Exception e) {

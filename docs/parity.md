@@ -31,7 +31,7 @@ input_events, web_widgets).
 | Trigger type: Sequence (последовательно) | ❌ | не реализовано |
 | Back button: remap одиночного нажатия | ❌ | осознанно: BACK не перехватываем (док settings__general) |
 | Ремап кнопки Netflix / пары keycode+scancode | 🟡 | getevent-ремап покрывает UNKNOWN-кнопки (GeteventReader, RemapService.onEvdevKey); «в паре» — нет |
-| Volume buttons fix | ❌ | не реализовано |
+| Volume buttons fix | ✅ | /api/volume-fix?ms=250 (подавление дублей volume-кнопок) |
 
 ## 2. Действия (Action / KeyCode / Features)
 
@@ -94,12 +94,12 @@ input_events, web_widgets).
 | Макросы (последовательность действий) | ✅ | Macros.java, /api/macro/set|delete|list |
 | Подстановка {имя} в тексте действий | ✅ | Vars.expand (один проход, локальные → глобальные → встроенные) |
 | Встроенные переменные | 🟡 | Vars.builtins: ~55 токенов (active/media/time/date/screen/wifi/ip/volume/brightness/display/device/locale/overlay/tvqa/adb/sleep/sys/weather/app.installed/setting.*/random); нет playback_state:<pkg> по имени параметра в инспекторе, hdmi.*, fps.current |
-| Set variable (источники: static/ADB/setting/builtin/арифметика/HTTP) | ❌ | не реализовано |
-| If / Else / End If (+ AND/OR/скобки) | ❌ | не реализовано |
+| Set variable (static/root cmd/setting/builtin/арифметика/HTTP с заголовками) | ✅ | Macros.doSet + ExprParser (функции MIN/MAX/ABS/SQRT/ROUND/FLOOR/CEIL/POW, унарный минус); scope local/global |
+| If / Else (одиночные условия + AND через массив and) | ✅ | Macros.doIf; 12 операторов (equals/not_equals/contains/starts/ends/regex/gt/ge/lt/le/empty/not_empty) |
 | Глобальные переменные (менеджер, переживают ребут) | ✅ | /api/var/set|delete (хранение + инспектор /api/vars) |
 | Локальные переменные макроса | 🟡 | Vars.LOCAL есть, задание локальных из макро-шагов не заведено (нет Set variable) |
 | Динамические глобальные (ADB/HTTP-источник) | ❌ | не реализовано |
-| Арифметика (EvalEx-подобные выражения) | ❌ | не реализовано |
+| Арифметика (+ - * / % скобки, MIN/MAX/ABS/SQRT/ROUND/FLOOR/CEIL/POW, унарный минус) | ✅ | Macros.ExprParser (рекурсивный спуск) |
 
 ## 5. Оверлеи, панели, меню
 
@@ -157,7 +157,7 @@ input_events, web_widgets).
 | Lock apps (PIN + timeout) | ✅ | /api/lock/set, lockInfo; «Usage access» не нужен (служба следит за окнами сама) |
 | Mouse mode: скорость/разгон/шаг/длительность/инверсия/двойной-DPAD/край/стрелка/закрытие кнопкой/после диалога питания | ✅ | /api/mouse-settings + MouseSettingsActivity |
 | Mouse mode: Scroll mode (wheel), Swipe in loop, joystick fix, оси X/Y и Z/RZ | ❌ | нужен инжектор-демон |
-| Sleep timer: тип действия, свои значения, countdown, диалог, звук | ❌ | см. §2 |
+| Sleep timer: тип действия (sleep/power/power_off/tv_power) | ✅ | /api/sleep-action + AlarmReceiver |
 | System info: 3 layout-режима, позиция, цвета, формат | ❌ | один фиксированный стиль |
 | Clock: позиция/шрифт/бёрнин/движение/Fahrenheit/источники | ❌ | wttr.in + город |
 | Recent apps: dialog/wallpaper/не убивать/скрывать | ❌ | нет своего экрана недавних |
