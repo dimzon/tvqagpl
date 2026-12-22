@@ -195,13 +195,13 @@ public final class MainActivity extends Activity {
 
         Button labelButton = new Button(this);
         labelButton.setAllCaps(false);
-        labelButton.setText("Label у назначения");
+        labelButton.setText(R.string.editor_label_button);
         labelButton.setOnClickListener(v -> editLabelDialog());
         root.addView(labelButton, margin());
 
         Button iconButton = new Button(this);
         iconButton.setAllCaps(false);
-        iconButton.setText("Icon у назначения");
+        iconButton.setText(R.string.editor_icon_button);
         iconButton.setOnClickListener(v -> editIconDialog());
         root.addView(iconButton, margin());
 
@@ -226,8 +226,7 @@ public final class MainActivity extends Activity {
                 : kindSel[2] > 0 ? Mappings.Press.DOUBLE
                 : Mappings.Press.CLICK;
         if (Mappings.entries(this, key, press).isEmpty()) {
-            android.widget.Toast.makeText(this,
-                    "Сначала назначьте действие на кнопку",
+            android.widget.Toast.makeText(this, R.string.editor_need_mapping,
                     android.widget.Toast.LENGTH_SHORT).show();
             return;
         }
@@ -236,14 +235,14 @@ public final class MainActivity extends Activity {
         input.setText(Mappings.labelOf(this, key, press));
         input.setSelection(input.getText().length());
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Label: " + keyLabel(key))
+                .setTitle(getString(R.string.editor_label_title, keyLabel(key)))
                 .setView(input)
-                .setPositiveButton("OK", (d, w) -> {
+                .setPositiveButton(R.string.common_ok, (d, w) -> {
                     Mappings.setLabel(this, key, press,
                             input.getText().toString().trim());
                     refresh();
                 })
-                .setNegativeButton("Отмена", null)
+                .setNegativeButton(R.string.common_cancel, null)
                 .show();
     }
 
@@ -264,19 +263,19 @@ public final class MainActivity extends Activity {
         final String slot = list.get(0).spec;
         final android.widget.EditText input = new android.widget.EditText(this);
         input.setSingleLine(true);
-        input.setHint("имя файла PNG из icons/");
+        input.setHint(R.string.editor_icon_hint);
         String cur = ActionIcons.nameOf(this, slot);
         input.setText(cur == null ? "" : cur);
         input.setSelection(input.getText().length());
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Icon: " + keyLabel(key))
+                .setTitle(getString(R.string.editor_icon_title, keyLabel(key)))
                 .setView(input)
-                .setPositiveButton("OK", (d, w) -> {
+                .setPositiveButton(R.string.common_ok, (d, w) -> {
                     String name = input.getText().toString().trim();
                     if (name.isEmpty()) ActionIcons.clear(this, slot);
                     else ActionIcons.set(this, slot, name);
                 })
-                .setNegativeButton("Отмена", null)
+                .setNegativeButton(R.string.common_cancel, null)
                 .show();
     }
 

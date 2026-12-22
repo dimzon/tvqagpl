@@ -540,7 +540,7 @@ public final class MouseMode {
         }
         if (pick) {
             prefs(svc).edit().putInt(PREF_PICK_X, x).putInt(PREF_PICK_Y, y).apply();
-            Toast.makeText(svc, "Координаты: " + x + ", " + y, Toast.LENGTH_LONG).show();
+            Toast.makeText(svc, svc.getString(R.string.mouse_probe_coords, x, (int) y), Toast.LENGTH_LONG).show();
             Log.d(TAG, "mouse pick " + x + "," + y);
             close();
             return;
@@ -691,7 +691,7 @@ public final class MouseMode {
             grabX = x;
             grabY = y;
             highlight();
-            Toast.makeText(svc, "Захват: переместите и нажмите OK",
+            Toast.makeText(svc, R.string.mouse_grab_hint,
                     Toast.LENGTH_SHORT).show();
             return;
         }

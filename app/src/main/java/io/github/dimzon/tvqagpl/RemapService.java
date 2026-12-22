@@ -551,7 +551,7 @@ public final class RemapService extends AccessibilityService {
         root.setGravity(android.view.Gravity.CENTER);
         root.setBackgroundColor(0xEE100C1A);
         TextView hint = new TextView(this);
-        hint.setText("Приложение защищено. Введите PIN");
+        hint.setText(getString(R.string.lock_hint));
         hint.setTextSize(18);
         hint.setTextColor(0xFFEDE9F7);
         hint.setGravity(android.view.Gravity.CENTER);
@@ -845,7 +845,7 @@ public final class RemapService extends AccessibilityService {
                 if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
                         || code == KeyEvent.KEYCODE_BACK) {
                     dockMoving = false;
-                    Toast.makeText(this, "Позиция сохранена", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, R.string.dock_position_saved, Toast.LENGTH_SHORT).show();
                     return true;
                 }
                 return true;
@@ -878,8 +878,7 @@ public final class RemapService extends AccessibilityService {
             if (code == KeyEvent.KEYCODE_MENU) {
                 // Сортировка: LEFT/RIGHT переставляют тайлы
                 dockMoving = true;
-                Toast.makeText(this, "Сортировка: ←→ переставить, OK готово",
-                        Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, R.string.dock_sort_hint, Toast.LENGTH_SHORT).show();
                 return true;
             }
             return true;
@@ -1042,8 +1041,8 @@ public final class RemapService extends AccessibilityService {
             }
             if (sleepCountdownView != null) {
                 long left = Math.max(0, at - System.currentTimeMillis()) / 1000;
-                sleepCountdownView.setText("Сон через " + (left / 60) + ":"
-                        + String.format("%02d", left % 60));
+                sleepCountdownView.setText(getString(R.string.sleep_countdown,
+                        left / 60, (int) (left % 60)));
             }
             handler.postDelayed(this, 1000);
         }
@@ -1193,7 +1192,7 @@ public final class RemapService extends AccessibilityService {
         }
         java.util.List<String> pkgs = RecentApps.all(this);
         if (pkgs.isEmpty()) {
-            android.widget.Toast.makeText(this, "Нет недавних приложений",
+            android.widget.Toast.makeText(this, R.string.recent_empty,
                     android.widget.Toast.LENGTH_SHORT).show();
             return;
         }
@@ -1206,7 +1205,7 @@ public final class RemapService extends AccessibilityService {
         root.setBackgroundColor(0xEE14101F);
         root.setPadding(pad, pad, pad, pad);
         TextView title = new TextView(this);
-        title.setText("Недавние приложения");
+        title.setText(R.string.recent_title);
         title.setTextSize(16);
         root.addView(title, margin());
         recentButtons.clear();
@@ -1403,7 +1402,9 @@ public final class RemapService extends AccessibilityService {
         }
         final String pkg = ri.activityInfo.packageName;
         String label = AppLauncher.label(this, ri).toString();
-        String[] options = {"Force stop", "Uninstall", "App info", "Скрыть из дока"};
+        String[] options = {getString(R.string.dock_ctx_force_stop),
+                getString(R.string.dock_ctx_uninstall), getString(R.string.dock_ctx_app_info),
+                getString(R.string.dock_ctx_hide)};
         java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
         actions.add(() -> Shell.suBg("am force-stop " + pkg));
         actions.add(() -> Shell.suBg("pm uninstall " + pkg));
@@ -1424,7 +1425,7 @@ public final class RemapService extends AccessibilityService {
                 sb.append(h);
             }
             sp.edit().putString("dock_hidden", sb.toString()).apply();
-            Toast.makeText(this, "Скрыто из дока", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, R.string.dock_hidden_toast, Toast.LENGTH_SHORT).show();
             hideDock();
         });
         showListMenu(label, options, actions);
@@ -1623,7 +1624,7 @@ public final class RemapService extends AccessibilityService {
         }
         org.json.JSONObject menu = Menus.get(this, name);
         if (menu == null) {
-            android.widget.Toast.makeText(this, "Меню не найдено: " + name,
+            android.widget.Toast.makeText(this, getString(R.string.menu_not_found, name),
                     android.widget.Toast.LENGTH_SHORT).show();
             return;
         }
@@ -2066,20 +2067,21 @@ public final class RemapService extends AccessibilityService {
         for (int i = 0; i < mins.length; i++) {
             if (i == 0) {
                 items[i] = at > System.currentTimeMillis()
-                        ? "Отменить таймер (активен)" : "Таймер выключен";
+                        ? getString(R.string.sleep_timer_cancel_active)
+                        : getString(R.string.sleep_timer_off);
             } else {
-                items[i] = "Через " + mins[i] + " мин";
+                items[i] = getString(R.string.sleep_timer_in, mins[i]);
             }
         }
         java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
         for (final int m : mins) {
             actions.add(() -> {
                 SleepTimer.set(this, m);
-                Toast.makeText(this, m <= 0 ? "Таймер отменён"
-                        : ("Сон через " + m + " мин"), Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, m <= 0 ? getString(R.string.sleep_timer_cancelled)
+                        : getString(R.string.sleep_timer_in_toast, m), Toast.LENGTH_SHORT).show();
             });
         }
-        showListMenu("Сон-таймер", items, actions);
+        showListMenu(getString(R.string.sleep_timer_menu_title), items, actions);
     }
 
     // ---------------------------------------------------- списковый overlay-меню
@@ -2277,12 +2279,12 @@ public final class RemapService extends AccessibilityService {
         root.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
-        title.setText("tvQaGPL — быстрые действия");
+        title.setText(R.string.panel_title);
         title.setTextSize(24);
         root.addView(title);
 
         TextView hint = new TextView(this);
-        hint.setText("D-pad — выбор, OK — запустить, BACK — закрыть");
+        hint.setText(R.string.panel_hint);
         hint.setTextSize(13);
         root.addView(hint, margin());
 
@@ -2383,7 +2385,7 @@ public final class RemapService extends AccessibilityService {
         TextView now = new TextView(this);
         String title = md != null ? md.getString(MediaMetadata.METADATA_KEY_TITLE) : null;
         String artist = md != null ? md.getString(MediaMetadata.METADATA_KEY_ARTIST) : null;
-        now.setText((title != null ? title : "Медиа")
+        now.setText((title != null ? title : getString(R.string.panel_now_playing))
                 + (artist != null ? " — " + artist : ""));
         now.setTextSize(15);
         block.addView(now, margin());
