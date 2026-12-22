@@ -953,7 +953,12 @@ public final class RemapService extends AccessibilityService {
         root.setPadding(p, p, p, p);
         sysInfoText = new TextView(this);
         sysInfoText.setTextSize(12);
-        sysInfoText.setTextColor(0xFFEEEEEE);
+        int siBg = getSharedPreferences("settings", MODE_PRIVATE)
+                .getInt("sysinfo_bg", 0xB014101F);
+        int siFg = getSharedPreferences("settings", MODE_PRIVATE)
+                .getInt("sysinfo_fg", 0xFFEEEEEE);
+        sysInfoText.setTextColor(siFg);
+        root.setBackgroundColor(siBg);
         root.addView(sysInfoText);
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -963,7 +968,14 @@ public final class RemapService extends AccessibilityService {
                         | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                         | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.TOP | Gravity.START;
+        String sipos = getSharedPreferences("settings", MODE_PRIVATE)
+                .getString("sysinfo_pos", "top_start");
+        switch (sipos) {
+            case "top_end": lp.gravity = Gravity.TOP | Gravity.END; break;
+            case "bottom_start": lp.gravity = Gravity.BOTTOM | Gravity.START; break;
+            case "bottom_end": lp.gravity = Gravity.BOTTOM | Gravity.END; break;
+            default: lp.gravity = Gravity.TOP | Gravity.START; break;
+        }
         wm.addView(root, lp);
         sysInfoView = root;
         handler.post(sysInfoTick);
@@ -975,6 +987,9 @@ public final class RemapService extends AccessibilityService {
 
     /** Строка статистики для оверлея. */
     private String sysInfoLine() {
+        String fmt = getSharedPreferences("settings", MODE_PRIVATE)
+                .getString("sysinfo_format", null);
+        String app = fgPackage.isEmpty() ? "—" : fgPackage;
         long avail = 0, total = 0;
         java.util.Scanner sc = null;
         try {
@@ -995,9 +1010,19 @@ public final class RemapService extends AccessibilityService {
         long usedPct = total == 0 ? 0 : (total - avail) * 100 / total;
         long up = SystemClock.elapsedRealtime() / 1000;
         String ip = Vars.builtin(this, "network.ip");
+        // Форматная строка из prefs: {ram_pct} {ram_total} {ram_used} {app} {ip} {uptime_h} {uptime_m}
+        if (fmt != null && !fmt.isEmpty()) {
+            return fmt.replace("{ram_pct}", String.valueOf(usedPct))
+                    .replace("{ram_total}", String.valueOf(total / 1024))
+                    .replace("{ram_used}", String.valueOf((total - avail) / 1024))
+                    .replace("{app}", app)
+                    .replace("{ip}", ip == null || ip.isEmpty() ? "—" : ip)
+                    .replace("{uptime_h}", String.valueOf(up / 3600))
+                    .replace("{uptime_m}", String.format("%02d", up / 60 % 60));
+        }
         return "RAM " + usedPct + "% (" + (total - avail) / 1024 + "/" + total / 1024 + " МБ)"
                 + "  uptime " + (up / 3600) + ":" + String.format("%02d", up / 60 % 60)
-                + "\nApp: " + (fgPackage.isEmpty() ? "—" : fgPackage)
+                + "\nApp: " + app
                 + "\nIP: " + (ip == null || ip.isEmpty() ? "—" : ip);
     }
 

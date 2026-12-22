@@ -31,7 +31,7 @@ input_events, web_widgets).
 | Trigger type: Sequence (последовательно) | ❌ | не реализовано |
 | Back button: remap одиночного нажатия | ❌ | осознанно: BACK не перехватываем (док settings__general) |
 | Ремап кнопки Netflix / пары keycode+scancode | 🟡 | getevent-ремап покрывает UNKNOWN-кнопки (GeteventReader, RemapService.onEvdevKey); «в паре» — нет |
-| Volume buttons fix | ✅ | /api/volume-fix?ms=250 (подавление дублей volume-кнопок) |
+| Volume buttons fix | ✅ | /api/volume-fix?ms=250 (подавление дублей volume-кнопок в машине нажатий) |
 
 ## 2. Действия (Action / KeyCode / Features)
 
