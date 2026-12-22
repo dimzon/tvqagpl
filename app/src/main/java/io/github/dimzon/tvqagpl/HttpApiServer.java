@@ -333,6 +333,12 @@ public final class HttpApiServer {
                 return q.containsKey("restore") ? backupRestore(q) : backupDump();
             case "/api/lock/set":
                 return lockSet(q);
+            case "/api/clock-prefs":
+                return clockPrefs(q);
+            case "/api/dock-prefs":
+                return dockPrefs(q);
+            case "/api/netflix-pair":
+                return netflixPair(q);
             case "/api/sleep-action":
                 return sleepAction(q);
             case "/api/volume-fix":
@@ -965,6 +971,62 @@ public final class HttpApiServer {
         String cur = context.getSharedPreferences("sleep_timer",
                 Context.MODE_PRIVATE).getString("sleep_action", "sleep");
         return new Response(200, "text/plain", cur);
+    }
+
+    /** /api/clock-prefs?gravity=&font= — позиция и шрифт часов. */
+    private Response clockPrefs(Map<String, String> q) {
+        SharedPreferences p = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        SharedPreferences.Editor ed = p.edit();
+        if (q.containsKey("gravity")) {
+            String g = q.get("gravity");
+            if (!"center".equals(g) && !"top".equals(g) && !"bottom".equals(g)) {
+                return err(400, "bad_gravity");
+            }
+            ed.putString("clock_gravity", g);
+        }
+        if (q.containsKey("font")) {
+            try {
+                int f = Integer.parseInt(q.get("font").trim());
+                if (f < 20 || f > 300) return err(400, "out_of_range");
+                ed.putInt("clock_font", f);
+            } catch (NumberFormatException e) {
+                return err(400, "bad_number");
+            }
+        }
+        ed.apply();
+        JSONObject o = new JSONObject();
+        try {
+            o.put("gravity", p.getString("clock_gravity", "center"));
+            o.put("font", p.getInt("clock_font", 120));
+        } catch (Exception ignored) {
+        }
+        return new Response(200, "application/json", o.toString());
+    }
+
+    /** /api/dock-prefs?dark=&transparent= — тема дока. */
+    private Response dockPrefs(Map<String, String> q) {
+        SharedPreferences p = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        SharedPreferences.Editor ed = p.edit();
+        if (q.containsKey("dark")) ed.putBoolean("dock_dark", on(q, "dark"));
+        if (q.containsKey("transparent")) ed.putBoolean("dock_transparent", on(q, "transparent"));
+        ed.apply();
+        return new Response(200, "application/json",
+                "{\"dark\":" + p.getBoolean("dock_dark", false)
+                + ",\"transparent\":" + p.getBoolean("dock_transparent", true) + "}");
+    }
+
+    /** /api/netflix-pair?scancode=&keycode= — пара scancode+keycode для кнопки Netflix. */
+    private Response netflixPair(Map<String, String> q) {
+        int scancode, keycode;
+        try {
+            scancode = Integer.parseInt(q.getOrDefault("scancode", "").trim());
+            keycode = Integer.parseInt(q.getOrDefault("keycode", "").trim());
+        } catch (NumberFormatException e) {
+            return err(400, "bad_pair");
+        }
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .edit().putString("netflix_pair", scancode + ":" + keycode).apply();
+        return new Response(200, "text/plain", "ok");
     }
 
     /** /api/ignore?apps=<пакет,пакет> — полное отключение ремаппинга в приложениях. */

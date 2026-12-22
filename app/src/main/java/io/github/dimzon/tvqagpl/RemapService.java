@@ -1122,7 +1122,11 @@ public final class RemapService extends AccessibilityService {
         int pad = dp(8);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
-        root.setBackgroundColor(0xEE14101F);
+        boolean dockDark = getSharedPreferences("settings", MODE_PRIVATE)
+                .getBoolean("dock_dark", false);
+        boolean dockTransparent = getSharedPreferences("settings", MODE_PRIVATE)
+                .getBoolean("dock_transparent", true);
+        root.setBackgroundColor(dockTransparent ? 0x8814101F : 0xEE14101F);
         root.setPadding(pad, pad, pad, pad);
         dockButtons.clear();
         dockIntents.clear();
@@ -1744,7 +1748,8 @@ public final class RemapService extends AccessibilityService {
     private void showClock() {
         if (clockView != null) return;
         TextView time = new TextView(this);
-        time.setTextSize(120);
+        time.setTextSize(getSharedPreferences("settings", MODE_PRIVATE)
+                .getInt("clock_font", 120));
         time.setTextColor(0xFFEDE9F7);
         time.setGravity(android.view.Gravity.CENTER);
 
@@ -1761,7 +1766,14 @@ public final class RemapService extends AccessibilityService {
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.CENTER;
+        // Позиция часов: clock_gravity = bottom | center | top (default center)
+        String grav = getSharedPreferences("settings", MODE_PRIVATE)
+                .getString("clock_gravity", "center");
+        switch (grav) {
+            case "bottom": lp.gravity = Gravity.BOTTOM; break;
+            case "top": lp.gravity = Gravity.TOP; break;
+            default: lp.gravity = Gravity.CENTER; break;
+        }
         wm.addView(root, lp);
         clockView = root;
 
