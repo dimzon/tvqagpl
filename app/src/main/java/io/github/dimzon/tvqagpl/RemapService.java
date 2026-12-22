@@ -124,6 +124,14 @@ public final class RemapService extends AccessibilityService {
         if (mouse != null) mouse.close();
         hidePanel();
         hideClock();
+        if (sleepCountdownView != null) {
+            try {
+                getSystemService(WindowManager.class)
+                        .removeView(sleepCountdownView);
+            } catch (Exception ignored) {
+            }
+            sleepCountdownView = null;
+        }
         handler.removeCallbacksAndMessages(null);
         presses.clear();
         instance = null;

@@ -24,9 +24,9 @@ import android.graphics.drawable.Drawable;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Иконки действий (tvQA «icon pack/file»): слот → PNG-файл из
@@ -36,7 +36,9 @@ import java.util.Map;
  * /sdcard/Android/data/io.github.dimzon.tvqagpl/files/icons/&lt;имя&gt;.png.
  */
 final class ActionIcons {
-    private static final Map<String, Drawable> CACHE = new HashMap<>();
+    /** Иконки декодируются в квадрат ~96px (tile/кнопка меню) — не больше. */
+    private static final int MAX_PX = 96;
+    private static final Map<String, Drawable> CACHE = new ConcurrentHashMap<>();
 
     private ActionIcons() {
     }
@@ -62,7 +64,18 @@ final class ActionIcons {
             if (cached != null) return cached;
             File f = new File(dir(c), name);
             if (!f.isFile()) return null;
-            Bitmap bm = android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath());
+            // Downsample: читаем границы, затем в ~MAX_PX (иначе большой PNG
+            // развернётся в память целиком).
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath(), o);
+            int sample = 1;
+            while (o.outWidth / sample > MAX_PX * 2 || o.outHeight / sample > MAX_PX * 2) {
+                sample *= 2;
+            }
+            android.graphics.BitmapFactory.Options o2 = new android.graphics.BitmapFactory.Options();
+            o2.inSampleSize = sample;
+            Bitmap bm = android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath(), o2);
             if (bm == null) return null;
             Drawable d = new BitmapDrawable(c.getResources(), bm);
             CACHE.put(name, d);
@@ -90,7 +103,8 @@ final class ActionIcons {
         return prefs(c).getString(slot, null);
     }
 
-    /** Убрать назначение слота. */
+    /** Убрать назначение слота (кэш по имени файла сбрасывать нельзя —
+     *  тот же файл может used другим слотом; сброс только при set). */
     static void clear(Context c, String slot) {
         prefs(c).edit().remove(slot).apply();
     }

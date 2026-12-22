@@ -48,6 +48,12 @@ public final class Vars {
 
     /** Локальные переменные текущего выполнения макроса (шаги идут последовательно, один поток). */
     private static final Map<String, String> LOCAL = new HashMap<>();
+    /** Кэш последних значений HTTP-динамических глобальных (см. resolve). */
+    private static final java.util.concurrent.ConcurrentHashMap<String, String>
+            DYN_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Long>
+            DYN_REFRESH_AT = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long DYN_REFRESH_MS = 5000;
 
     /** Встроенные переменные без параметров — для инспектора {@link #builtins}. */
     private static final String[] TOKENS = {
@@ -102,8 +108,31 @@ public final class Vars {
                 .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getString("dyn:" + name, null);
         if (dyn != null) {
-            String result = computeDyn(c, dyn);
-            if (result != null) return result;
+            // HTTP-источник нельзя дергать с main (NetworkOnMainThread):
+            // отдаём кэш последнего значения, обновление — раз в DYN_REFRESH_MS в IO.
+            try {
+                String type = new org.json.JSONObject(dyn).optString("source", "");
+                if ("http".equals(type)) {
+                    String cached = DYN_CACHE.get(name);
+                    long now = System.currentTimeMillis();
+                    Long last = DYN_REFRESH_AT.get(name);
+                    if (last == null || now - last > DYN_REFRESH_MS) {
+                        final String spec = dyn;
+                        final String fname = name;
+                        DYN_REFRESH_AT.put(name, now);
+                        MappingAction.IO.execute(() -> {
+                            String fresh = computeDyn(c, spec);
+                            if (fresh != null) DYN_CACHE.put(fname, fresh);
+                        });
+                    }
+                    if (cached != null) return cached;
+                } else {
+                    // ADB и прочее — локальный процесс, безопасно синхронно.
+                    String result = computeDyn(c, dyn);
+                    if (result != null) return result;
+                }
+            } catch (Exception ignored) {
+            }
         }
         return builtin(c, name);
     }

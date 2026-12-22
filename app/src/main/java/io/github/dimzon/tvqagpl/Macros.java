@@ -168,9 +168,22 @@ public final class Macros {
             } else if (step.has("expr")) {
                 value = evalExpr(c, Vars.expand(c, step.getString("expr")));
             } else if (step.has("http")) {
-                // HTTP-источник: спека как у HTTP-действия (метод\nURL\nзаголовки\n\nтело).
-                String httpSpec = Vars.expand(c, step.getString("http"));
-                value = HttpReq.fetchBody(httpSpec);
+                // HTTP сетевой: на main кидает NetworkOnMainThreadException —
+                // выполняем в IO; значение записывается по завершении запроса,
+                // следующий шаг планируется из колбэка.
+                final String httpSpec = Vars.expand(c, step.getString("http"));
+                final String varName = name;
+                final String scope = step.optString("scope", "local");
+                MappingAction.IO.execute(() -> {
+                    String v = HttpReq.fetchBody(httpSpec);
+                    if ("global".equals(scope)) {
+                        Vars.setGlobal(c, varName, v);
+                    } else {
+                        Vars.localPut(varName, v);
+                    }
+                    HANDLER.postDelayed(() -> runStep(c, svc, locals, steps, i + 1), 50);
+                });
+                return;
             } else {
                 value = Vars.expand(c, step.optString("value", ""));
             }
