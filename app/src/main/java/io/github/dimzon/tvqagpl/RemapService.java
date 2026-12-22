@@ -75,6 +75,7 @@ public final class RemapService extends AccessibilityService {
     private View clockView;
     /** Тиковый колбэк обновления времени. */
     private Runnable clockTicker;
+    private int tickCount;
 
     /** Машина нажатий: по коду кнопки — текущее состояние и таймеры. */
     final Handler handler = new Handler(Looper.getMainLooper());
@@ -1126,7 +1127,9 @@ public final class RemapService extends AccessibilityService {
                 .getBoolean("dock_dark", false);
         boolean dockTransparent = getSharedPreferences("settings", MODE_PRIVATE)
                 .getBoolean("dock_transparent", true);
-        root.setBackgroundColor(dockTransparent ? 0x8814101F : 0xEE14101F);
+        root.setBackgroundColor(dockDark
+                ? (dockTransparent ? 0xAA0A0A0A : 0xEE0A0A0A)
+                : (dockTransparent ? 0x8814101F : 0xEE14101F));
         root.setPadding(pad, pad, pad, pad);
         dockButtons.clear();
         dockIntents.clear();
@@ -1795,6 +1798,12 @@ public final class RemapService extends AccessibilityService {
         clockTicker = () -> {
             time.setText(df.format(new java.util.Date()));
             if (weatherBox[0] != null) weatherBox[0].setText(cachedWeather);
+            // Бёрнин-защита: сдвиг на 1dp каждые 60 с.
+            tickCount++;
+            if (tickCount % 60 == 0) {
+                int shift = (tickCount / 60) % 5 - 2;
+                root.setTranslationX(shift * getResources().getDisplayMetrics().density);
+            }
             handler.postDelayed(clockTicker, 1000);
         };
         clockTicker.run();
