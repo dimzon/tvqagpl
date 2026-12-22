@@ -1133,6 +1133,24 @@ public final class RemapService extends AccessibilityService {
             }
             apps = vis;
         }
+        // Сортировка по dock_order (CSV пакетов в желаемом порядке; не указанные — в конце).
+        String orderStr = getSharedPreferences("settings", MODE_PRIVATE)
+                .getString("dock_order", "");
+        if (!orderStr.isEmpty()) {
+            java.util.List<String> orderList = new java.util.ArrayList<>();
+            for (String pkg : orderStr.split(",")) {
+                if (!pkg.trim().isEmpty()) orderList.add(pkg.trim());
+            }
+            java.util.Comparator<android.content.pm.ResolveInfo> cmp = (a, b) -> {
+                int ia = orderList.indexOf(a.activityInfo.packageName);
+                int ib = orderList.indexOf(b.activityInfo.packageName);
+                if (ia >= 0 && ib >= 0) return Integer.compare(ia, ib);
+                if (ia >= 0) return -1;
+                if (ib >= 0) return 1;
+                return AppLauncher.label(this, a).toString().compareTo(AppLauncher.label(this, b).toString());
+            };
+            java.util.Collections.sort(apps, cmp);
+        }
         if (apps.isEmpty()) return;
         int pad = dp(8);
         LinearLayout root = new LinearLayout(this);

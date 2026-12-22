@@ -339,6 +339,8 @@ public final class HttpApiServer {
                 return dockPrefs(q);
             case "/api/dock-hidden":
                 return dockHidden(q);
+            case "/api/dock-order":
+                return dockOrder(q);
             case "/api/clock-fahrenheit":
                 return clockFahrenheit(q);
             case "/api/netflix-pair":
@@ -1007,6 +1009,15 @@ public final class HttpApiServer {
         } catch (Exception ignored) {
         }
         return new Response(200, "application/json", o.toString());
+    }
+
+    /** /api/dock-order?order=<пакет,пакет,…> — сортировка приложений дока. */
+    private Response dockOrder(Map<String, String> q) {
+        String order = q.get("order");
+        if (order == null) return err(400, "missing_order");
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .edit().putString("dock_order", order).apply();
+        return new Response(200, "text/plain", "ok");
     }
 
     /** /api/dock-hidden?apps=<пакет,пакет> — скрытые приложения дока. */
