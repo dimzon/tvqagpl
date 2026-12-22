@@ -95,7 +95,7 @@ input_events, web_widgets).
 | Подстановка {имя} в тексте действий | ✅ | Vars.expand (один проход, локальные → глобальные → встроенные) |
 | Встроенные переменные | 🟡 | Vars.builtins: ~55 токенов (active/media/time/date/screen/wifi/ip/volume/brightness/display/device/locale/overlay/tvqa/adb/sleep/sys/weather/app.installed/setting.*/random); нет playback_state:<pkg> по имени параметра в инспекторе, hdmi.*, fps.current |
 | Set variable (static/root cmd/setting/builtin/арифметика/HTTP с заголовками) | ✅ | Macros.doSet + ExprParser (функции MIN/MAX/ABS/SQRT/ROUND/FLOOR/CEIL/POW, унарный минус); scope local/global |
-| If / Else (одиночные условия + AND через массив and) | ✅ | Macros.doIf; 12 операторов (equals/not_equals/contains/starts/ends/regex/gt/ge/lt/le/empty/not_empty) |
+| If / Else (одиночные + AND + OR) | ✅ | Macros.doIf; 12 операторов, массив `and` (все true), массив `or` (любое true); скобки — через вложенность условий |
 | Глобальные переменные (менеджер, переживают ребут) | ✅ | /api/var/set|delete (хранение + инспектор /api/vars) |
 | Локальные переменные макроса | 🟡 | Vars.LOCAL есть, задание локальных из макро-шагов не заведено (нет Set variable) |
 | Динамические глобальные (ADB/HTTP-источник) | ❌ | не реализовано |
