@@ -337,6 +337,10 @@ public final class HttpApiServer {
                 return clockPrefs(q);
             case "/api/dock-prefs":
                 return dockPrefs(q);
+            case "/api/dock-hidden":
+                return dockHidden(q);
+            case "/api/clock-fahrenheit":
+                return clockFahrenheit(q);
             case "/api/netflix-pair":
                 return netflixPair(q);
             case "/api/sleep-action":
@@ -1003,6 +1007,22 @@ public final class HttpApiServer {
         } catch (Exception ignored) {
         }
         return new Response(200, "application/json", o.toString());
+    }
+
+    /** /api/dock-hidden?apps=<пакет,пакет> — скрытые приложения дока. */
+    private Response dockHidden(Map<String, String> q) {
+        String apps = q.get("apps");
+        if (apps == null) return err(400, "missing_apps");
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .edit().putString("dock_hidden", apps).apply();
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** /api/clock-fahrenheit?on=1|0 — температура в Фаренгейтах. */
+    private Response clockFahrenheit(Map<String, String> q) {
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .edit().putBoolean("clock_fahrenheit", on(q, "on")).apply();
+        return new Response(200, "text/plain", "ok f=" + (on(q, "on") ? "F" : "C"));
     }
 
     /** /api/dock-prefs?dark=&transparent= — тема дока. */

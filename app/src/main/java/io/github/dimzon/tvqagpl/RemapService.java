@@ -1119,6 +1119,20 @@ public final class RemapService extends AccessibilityService {
             return;
         }
         java.util.List<android.content.pm.ResolveInfo> apps = AppLauncher.launchable(this);
+        // Скрытые приложения (dock_hidden = CSV пакетов) убираем из дока.
+        String hiddenStr = getSharedPreferences("settings", MODE_PRIVATE)
+                .getString("dock_hidden", "");
+        if (!hiddenStr.isEmpty()) {
+            java.util.Set<String> hiddenSet = new java.util.HashSet<>();
+            for (String h : hiddenStr.split(",")) {
+                if (!h.trim().isEmpty()) hiddenSet.add(h.trim());
+            }
+            java.util.List<android.content.pm.ResolveInfo> vis = new java.util.ArrayList<>();
+            for (android.content.pm.ResolveInfo ri : apps) {
+                if (!hiddenSet.contains(ri.activityInfo.packageName)) vis.add(ri);
+            }
+            apps = vis;
+        }
         if (apps.isEmpty()) return;
         int pad = dp(8);
         LinearLayout root = new LinearLayout(this);
@@ -1797,7 +1811,20 @@ public final class RemapService extends AccessibilityService {
                 new java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault());
         clockTicker = () -> {
             time.setText(df.format(new java.util.Date()));
-            if (weatherBox[0] != null) weatherBox[0].setText(cachedWeather);
+            if (weatherBox[0] != null) {
+                String t = cachedWeather;
+                if (getSharedPreferences("settings", MODE_PRIVATE)
+                        .getBoolean("clock_fahrenheit", false) && t.startsWith("+")) {
+                    try {
+                        double c = Double.parseDouble(t.substring(1).replace("°C", ""));
+                        weatherBox[0].setText(String.format("%.0f°F", c * 9.0 / 5.0 + 32.0));
+                    } catch (Exception e) {
+                        weatherBox[0].setText(t);
+                    }
+                } else {
+                    weatherBox[0].setText(t);
+                }
+            }
             // Бёрнин-защита: сдвиг на 1dp каждые 60 с.
             tickCount++;
             if (tickCount % 60 == 0) {

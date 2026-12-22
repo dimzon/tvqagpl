@@ -53,7 +53,7 @@ input_events, web_widgets).
 | Bluetooth manager | ❌ | BT-адаптер включён, но нет спаренных устройств для проверки; код (BtAction через BluetoothProfile proxy + reflection connect/disconnect) написан, но закоммичен не будет без живого теста |
 | Sleep timer (диалог с пульта, countdown, звук, тип действия, стоп-по-медиа, свои значения) | 🟡 | SleepTimer: пресеты 1/5/15/30/60 мин + AlarmManager + SLEEP; диалога/звука/типов действия/триггера «медиа остановилось» нет; док settings__timer |
 | Record video (диалог, индикатор, разрешение) | 🟡 | REC_START/REC_STOP (root screenrecord, 180 с — лимит боксов); диалога/разрешения нет |
-| Dock with applications | 🟡 | DOCK — полоса снизу с первыми 8 приложениями, D-pad/OK/BACK (проверено); настроек дока (dark/прозрачность/скрытые/сортировка/long-press) нет |
+| Dock with applications | ✅ | DOCK — полоса снизу, dark/transparent через /api/dock-prefs, скрытые приложения /api/dock-hidden (проверено); long-press меню и сортировка нет |
 | Dialpad | ❌ | не реализовано |
 | Clock/weather widget | 🟡 | часы + wttr.in по городу (`/api/clock?city=`); нет позиций/шрифта/бёрнин-защиты/Fahrenheit/Apple/Google |
 | [ADB] Clean all apps cache | ✅ | Action.CLEAN_CACHE (`pm trim-caches`) |
