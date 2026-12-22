@@ -45,6 +45,7 @@ public enum Action {
     MOUSE_PICK("Курсор: снять координаты"),
     POWER_DIALOG("Диалог питания: показать"),
     GO_TO_SLEEP("Сон (экран гаснет сейчас)"),
+    SLEEP_TIMER_MENU("Сон-таймер: выбор минут (диалог)"),
     REC_START("Запись экрана: начать"),
     REC_STOP("Запись экрана: остановить"),
     CLEAN_CACHE("Очистить кэш всех приложений (ADB)"),
@@ -149,6 +150,9 @@ public enum Action {
                 break;
             case GO_TO_SLEEP:
                 Shell.su("input keyevent 223"); // KEYCODE_SLEEP
+                break;
+            case SLEEP_TIMER_MENU:
+                if (svc instanceof RemapService) ((RemapService) svc).sleepTimerMenu();
                 break;
             case REC_START:
                 Shell.suBg("screenrecord --time-limit 180 /sdcard/tvqagpl_rec.mp4");

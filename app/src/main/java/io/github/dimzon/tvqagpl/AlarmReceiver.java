@@ -25,6 +25,17 @@ public final class AlarmReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null || !SleepTimer.ACTION_FIRE_SLEEP.equals(intent.getAction())) return;
+        // Звук перед сном
+        if (context.getSharedPreferences("sleep_timer", Context.MODE_PRIVATE)
+                .getBoolean("sleep_sound", false)) {
+            try {
+                android.media.ToneGenerator tg = new android.media.ToneGenerator(
+                        android.media.AudioManager.STREAM_SYSTEM, 80);
+                tg.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 500);
+            } catch (Exception ignored) {
+            }
+            try { Thread.sleep(600); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
         String action = context.getSharedPreferences("sleep_timer",
                 Context.MODE_PRIVATE).getString("sleep_action", "sleep");
         switch (action) {

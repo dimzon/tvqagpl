@@ -41,6 +41,7 @@ import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -690,6 +691,7 @@ public final class RemapService extends AccessibilityService {
             if (panelView != null) hidePanel();
             if (clockView != null) hideClock();
             if (menuView != null) hideMenu();
+            if (listMenuView != null) hideListMenu();
             if (widgetView != null) hideWebWidget();
             if (sysInfoView != null) toggleSysInfo();
             if (nightView != null) toggleNight();
@@ -778,9 +780,66 @@ public final class RemapService extends AccessibilityService {
             return true;
         }
 
-        // Док приложений: влево/вправо ведут, OK запускает, BACK закрывает.
-        if (dockView != null) {
+        // Списковый overlay-меню (сон-таймер, dock context): D-pad/OK/BACK.
+        if (listMenuView != null) {
             if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
+            if (code == KeyEvent.KEYCODE_BACK) {
+                hideListMenu();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_UP) {
+                moveListMenuFocus(-1);
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                moveListMenuFocus(1);
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
+                int i = listMenuFocus;
+                Runnable r = i >= 0 && i < listMenuRunnables.size()
+                        ? listMenuRunnables.get(i) : null;
+                hideListMenu();
+                if (r != null) r.run();
+                return true;
+            }
+            return true;
+        }
+
+        // Док приложений: D-pad ведёт, OK запускает, BACK закрывает,
+        // long-press MENU — режим сортировки (LEFT/RIGHT переставляют тайл).
+        if (dockView != null) {
+            // ОК отпущен раньше 600 мс → запуск приложения; позже — меню уже открыто.
+            if (event.getAction() == KeyEvent.ACTION_UP
+                    && (code == KeyEvent.KEYCODE_DPAD_CENTER
+                    || code == KeyEvent.KEYCODE_ENTER)) {
+                if (dockOkLong != null) handler.removeCallbacks(dockOkLong);
+                if (!dockOkLongFired && !dockMoving) {
+                    int i = dockFocus;
+                    Intent li = i >= 0 && i < dockIntents.size() ? dockIntents.get(i) : null;
+                    hideDock();
+                    if (li != null) launch(this, li);
+                }
+                return true;
+            }
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
+            if (dockMoving) {
+                if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_UP) {
+                    moveDockTile(-1);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    moveDockTile(1);
+                    return true;
+                }
+                if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                        || code == KeyEvent.KEYCODE_BACK) {
+                    dockMoving = false;
+                    Toast.makeText(this, "Позиция сохранена", Toast.LENGTH_SHORT).show();
+                    return true;
+                }
+                return true;
+            }
             if (code == KeyEvent.KEYCODE_BACK) {
                 hideDock();
                 return true;
@@ -794,10 +853,23 @@ public final class RemapService extends AccessibilityService {
                 return true;
             }
             if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
-                int i = dockFocus;
-                Intent li = i >= 0 && i < dockIntents.size() ? dockIntents.get(i) : null;
-                hideDock();
-                if (li != null) launch(this, li);
+                // Короткое ОК (до 600 мс) — запуск на UP; долгое — контекст-меню.
+                dockOkLongFired = false;
+                if (dockOkLong != null) handler.removeCallbacks(dockOkLong);
+                dockOkLong = () -> {
+                    dockOkLongFired = true;
+                    if (dockFocus >= 0 && dockFocus < dockRis.size()) {
+                        showDockContextMenu(dockRis.get(dockFocus));
+                    }
+                };
+                handler.postDelayed(dockOkLong, 600);
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_MENU) {
+                // Сортировка: LEFT/RIGHT переставляют тайлы
+                dockMoving = true;
+                Toast.makeText(this, "Сортировка: ←→ переставить, OK готово",
+                        Toast.LENGTH_SHORT).show();
                 return true;
             }
             return true;
@@ -921,11 +993,19 @@ public final class RemapService extends AccessibilityService {
 
     private LinearLayout sysInfoView;
     private TextView sysInfoText;
+    private int sysInfoTickCount;
+
     private final Runnable sysInfoTick = new Runnable() {
         @Override
         public void run() {
             if (sysInfoView == null) return;
             sysInfoText.setText(sysInfoLine());
+            // Бёрнин-защита: сдвиг на 1dp каждые 60 с (как у часов).
+            sysInfoTickCount++;
+            if (sysInfoTickCount % 60 == 0) {
+                int shift = (sysInfoTickCount / 60) % 5 - 2;
+                sysInfoView.setTranslationY(shift * getResources().getDisplayMetrics().density);
+            }
             handler.postDelayed(this, 1000);
         }
     };
@@ -989,6 +1069,8 @@ public final class RemapService extends AccessibilityService {
     private String sysInfoLine() {
         String fmt = getSharedPreferences("settings", MODE_PRIVATE)
                 .getString("sysinfo_format", null);
+        String layout = getSharedPreferences("settings", MODE_PRIVATE)
+                .getString("sysinfo_layout", "vertical");
         String app = fgPackage.isEmpty() ? "—" : fgPackage;
         long avail = 0, total = 0;
         java.util.Scanner sc = null;
@@ -1020,10 +1102,18 @@ public final class RemapService extends AccessibilityService {
                     .replace("{uptime_h}", String.valueOf(up / 3600))
                     .replace("{uptime_m}", String.format("%02d", up / 60 % 60));
         }
+        String ipStr = ip == null || ip.isEmpty() ? "—" : ip;
+        if ("compact".equals(layout)) {
+            return "RAM " + usedPct + "% | " + app + " | " + ipStr;
+        }
+        if ("horizontal".equals(layout)) {
+            return "RAM " + usedPct + "%  " + app + "  " + ipStr
+                    + "  up " + (up / 3600) + "h";
+        }
         return "RAM " + usedPct + "% (" + (total - avail) / 1024 + "/" + total / 1024 + " МБ)"
                 + "  uptime " + (up / 3600) + ":" + String.format("%02d", up / 60 % 60)
                 + "\nApp: " + app
-                + "\nIP: " + (ip == null || ip.isEmpty() ? "—" : ip);
+                + "\nIP: " + ipStr;
     }
 
     // ------------------------------------------------------ недавние приложения
@@ -1132,6 +1222,13 @@ public final class RemapService extends AccessibilityService {
     private final ArrayList<Button> dockButtons = new ArrayList<>();
     private final ArrayList<Intent> dockIntents = new ArrayList<>();
     private int dockFocus;
+    /** Long-press режим: LEFT/RIGHT переставляют тайл, OK подтверждает. */
+    private boolean dockMoving;
+    private int dockMoveFrom;
+    /** ResolveInfo тайлов (для контекст-меню долгого ОК). */
+    private final ArrayList<android.content.pm.ResolveInfo> dockRis = new ArrayList<>();
+    private Runnable dockOkLong;
+    private boolean dockOkLongFired;
 
     /** Горизонтальная полоса приложений снизу экрана (любой поток). */
     public void toggleDock() {
@@ -1190,6 +1287,7 @@ public final class RemapService extends AccessibilityService {
         root.setPadding(pad, pad, pad, pad);
         dockButtons.clear();
         dockIntents.clear();
+        dockRis.clear();
         dockFocus = 0;
         int count = Math.min(apps.size(), 8);
         for (int i = 0; i < count; i++) {
@@ -1213,6 +1311,7 @@ public final class RemapService extends AccessibilityService {
             root.addView(tile, lp);
             dockButtons.add(tile);
             dockIntents.add(li);
+            dockRis.add(ri);
         }
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1226,31 +1325,39 @@ public final class RemapService extends AccessibilityService {
         applyDockFocus();
     }
 
-    /** Контекстное меню дока: Force stop / Uninstall / App info (long-press). */
+    /** Контекстное меню дока (overlay): Force stop / Uninstall / App info / Скрыть. */
     private void showDockContextMenu(android.content.pm.ResolveInfo ri) {
-        String pkg = ri.activityInfo.packageName;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post(() -> showDockContextMenu(ri));
+            return;
+        }
+        final String pkg = ri.activityInfo.packageName;
         String label = AppLauncher.label(this, ri).toString();
-        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this,
-                android.R.style.Theme_Material_Dialog_Alert);
-        builder.setTitle(label);
-        String[] options = {"Force stop", "Uninstall", "App info"};
-        builder.setItems(options, (dialog, which) -> {
-            if (which == 0) {
-                Shell.suBg("am force-stop " + pkg);
-            } else if (which == 1) {
-                Shell.suBg("pm uninstall " + pkg);
-            } else if (which == 2) {
-                Shell.suBg("am start -a android.settings.APPLICATION_DETAILS_DETAILS -d package:" + pkg);
+        String[] options = {"Force stop", "Uninstall", "App info", "Скрыть из дока"};
+        java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
+        actions.add(() -> Shell.suBg("am force-stop " + pkg));
+        actions.add(() -> Shell.suBg("pm uninstall " + pkg));
+        actions.add(() -> Shell.suBg(
+                "am start -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:" + pkg));
+        actions.add(() -> {
+            android.content.SharedPreferences sp =
+                    getSharedPreferences("settings", MODE_PRIVATE);
+            String cur = sp.getString("dock_hidden", "");
+            java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
+            for (String h : cur.split(",")) {
+                if (!h.trim().isEmpty()) set.add(h.trim());
             }
-            dialog.dismiss();
-        });
-        builder.setNegativeButton("Отмена", null);
-        handler.post(() -> {
-            try {
-                builder.show();
-            } catch (Exception ignored) {
+            set.add(pkg);
+            StringBuilder sb = new StringBuilder();
+            for (String h : set) {
+                if (sb.length() > 0) sb.append(',');
+                sb.append(h);
             }
+            sp.edit().putString("dock_hidden", sb.toString()).apply();
+            Toast.makeText(this, "Скрыто из дока", Toast.LENGTH_SHORT).show();
+            hideDock();
         });
+        showListMenu(label, options, actions);
     }
 
     void hideDock() {
@@ -1262,12 +1369,53 @@ public final class RemapService extends AccessibilityService {
         dockView = null;
         dockButtons.clear();
         dockIntents.clear();
+        dockRis.clear();
+        dockMoving = false;
+        if (dockOkLong != null) {
+            handler.removeCallbacks(dockOkLong);
+            dockOkLong = null;
+        }
     }
 
     private void moveDockFocus(int delta) {
         if (dockButtons.isEmpty()) return;
         dockFocus = Math.max(0, Math.min(dockButtons.size() - 1, dockFocus + delta));
         applyDockFocus();
+    }
+
+    /** Переставить тайл в доке (режим сортировки). */
+    private void moveDockTile(int delta) {
+        if (dockButtons.isEmpty()) return;
+        int target = dockFocus + delta;
+        if (target < 0 || target >= dockButtons.size()) return;
+        // Swap в UI
+        Button moved = dockButtons.remove(dockFocus);
+        dockButtons.add(target, moved);
+        dockFocus = target;
+        // Перестроить root
+        if (dockView != null) {
+            LinearLayout ll = (LinearLayout) dockView;
+            ll.removeAllViews();
+            for (Button btn : dockButtons) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                int m = dp(6);
+                lp.setMargins(m, m, m, m);
+                ll.addView(btn, lp);
+            }
+            applyDockFocus();
+        }
+        // Сохранить порядок в dock_order pref
+        StringBuilder order = new StringBuilder();
+        for (Intent li : dockIntents) {
+            String pkg = li.getPackage();
+            if (pkg != null && !pkg.isEmpty()) {
+                if (order.length() > 0) order.append(',');
+                order.append(pkg);
+            }
+        }
+        getSharedPreferences("settings", MODE_PRIVATE)
+                .edit().putString("dock_order", order.toString()).apply();
     }
 
     private void applyDockFocus() {
@@ -1823,6 +1971,114 @@ public final class RemapService extends AccessibilityService {
     public void powerDialog() {
         performGlobalAction(GLOBAL_ACTION_POWER_DIALOG);
         if (MouseMode.flag(this, MouseMode.PREF_AFTER_POWER, false)) mouseSet(true, false);
+    }
+
+    /** Диалог сон-таймера: выбор минут с пульта (overlay-меню, D-pad). */
+    public void sleepTimerMenu() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post(this::sleepTimerMenu);
+            return;
+        }
+        final int[] mins = {0, 1, 5, 15, 30, 60};
+        String[] items = new String[mins.length];
+        long at = getSharedPreferences("sleep_timer", MODE_PRIVATE)
+                .getLong("fire_at_ms", 0);
+        for (int i = 0; i < mins.length; i++) {
+            if (i == 0) {
+                items[i] = at > System.currentTimeMillis()
+                        ? "Отменить таймер (активен)" : "Таймер выключен";
+            } else {
+                items[i] = "Через " + mins[i] + " мин";
+            }
+        }
+        java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
+        for (final int m : mins) {
+            actions.add(() -> {
+                SleepTimer.set(this, m);
+                Toast.makeText(this, m <= 0 ? "Таймер отменён"
+                        : ("Сон через " + m + " мин"), Toast.LENGTH_SHORT).show();
+            });
+        }
+        showListMenu("Сон-таймер", items, actions);
+    }
+
+    // ---------------------------------------------------- списковый overlay-меню
+    private LinearLayout listMenuView;
+    private final ArrayList<Button> listMenuButtons = new ArrayList<>();
+    private final ArrayList<Runnable> listMenuRunnables = new ArrayList<>();
+    private int listMenuFocus;
+
+    /** Небольшой список-оверлей с D-pad навигацией (замена AlertDialog из сервиса). */
+    private void showListMenu(String title, String[] items, java.util.ArrayList<Runnable> actions) {
+        hidePanel();
+        if (mouse != null) mouse.close();
+        hideListMenu();
+        int pad = dp(20);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(0xEE14101F);
+        root.setPadding(pad, pad, pad, pad);
+        TextView tv = new TextView(this);
+        tv.setText(title);
+        tv.setTextSize(20);
+        root.addView(tv, margin());
+        listMenuButtons.clear();
+        listMenuRunnables.clear();
+        listMenuFocus = 0;
+        for (int i = 0; i < items.length; i++) {
+            Button b = new Button(this);
+            b.setAllCaps(false);
+            b.setText(items[i]);
+            final Runnable r = actions.get(i);
+            b.setOnClickListener(v -> {
+                hideListMenu();
+                r.run();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            int m = dp(6);
+            lp.setMargins(m, m, m, m);
+            root.addView(b, lp);
+            listMenuButtons.add(b);
+            listMenuRunnables.add(r);
+        }
+        WindowManager wm = getSystemService(WindowManager.class);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.CENTER;
+        wm.addView(root, lp);
+        listMenuView = root;
+        applyListMenuFocus();
+    }
+
+    void hideListMenu() {
+        if (listMenuView == null) return;
+        try {
+            getSystemService(WindowManager.class).removeView(listMenuView);
+        } catch (Exception ignored) {
+        }
+        listMenuView = null;
+        listMenuButtons.clear();
+        listMenuRunnables.clear();
+    }
+
+    private void moveListMenuFocus(int delta) {
+        if (listMenuButtons.isEmpty()) return;
+        listMenuFocus = Math.max(0, Math.min(listMenuButtons.size() - 1, listMenuFocus + delta));
+        applyListMenuFocus();
+    }
+
+    private void applyListMenuFocus() {
+        for (int i = 0; i < listMenuButtons.size(); i++) {
+            listMenuButtons.get(i).setEnabled(i == listMenuFocus);
+            listMenuButtons.get(i).setTextColor(i == listMenuFocus
+                    ? 0xFF7FC7FF : 0xFFEDE9F7);
+        }
     }
 
     /** Часы: показать/скрыть (главный поток — WindowManager требует Looper). */

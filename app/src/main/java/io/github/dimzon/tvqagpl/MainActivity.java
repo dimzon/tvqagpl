@@ -392,9 +392,21 @@ public final class MainActivity extends Activity {
 
     private String pressesSummary(int keyCode, Mappings.Presses ps) {
         StringBuilder sb = new StringBuilder(keyLabel(keyCode));
-        if (ps.click != null) sb.append("\n  короткое → ").append(ps.click.title(this));
-        if (ps.longPress != null) sb.append("\n  долгое → ").append(ps.longPress.title(this));
-        if (ps.doublePress != null) sb.append("\n  двойное → ").append(ps.doublePress.title(this));
+        if (ps.click != null) {
+            sb.append("\n  короткое → ");
+            if (!ps.labelClick.isEmpty()) sb.append('[').append(ps.labelClick).append("] ");
+            sb.append(ps.click.title(this));
+        }
+        if (ps.longPress != null) {
+            sb.append("\n  долгое → ");
+            if (!ps.labelLong.isEmpty()) sb.append('[').append(ps.labelLong).append("] ");
+            sb.append(ps.longPress.title(this));
+        }
+        if (ps.doublePress != null) {
+            sb.append("\n  двойное → ");
+            if (!ps.labelDouble.isEmpty()) sb.append('[').append(ps.labelDouble).append("] ");
+            sb.append(ps.doublePress.title(this));
+        }
         return sb.toString();
     }
 

@@ -285,6 +285,7 @@ public final class Mappings {
             // Для списка и редактора — первая запись вида нажатия.
             List<Entry> list = entriesFrom(String.valueOf(e.getValue()));
             ps.set(press, list.isEmpty() ? null : MappingAction.parse(list.get(0).spec));
+            ps.setLabel(press, list.isEmpty() ? "" : list.get(0).label);
         }
         return out;
     }
@@ -294,11 +295,22 @@ public final class Mappings {
         public MappingAction click;
         public MappingAction longPress;
         public MappingAction doublePress;
+        /** Label первой записи каждого вида (для списка в UI). */
+        public String labelClick = "";
+        public String labelLong = "";
+        public String labelDouble = "";
 
         public void set(Press press, MappingAction a) {
             if (press == Press.CLICK) click = a;
             else if (press == Press.LONG) longPress = a;
             else doublePress = a;
+        }
+
+        public void setLabel(Press press, String label) {
+            if (label == null) label = "";
+            if (press == Press.CLICK) labelClick = label;
+            else if (press == Press.LONG) labelLong = label;
+            else labelDouble = label;
         }
     }
 }

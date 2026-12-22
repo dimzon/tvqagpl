@@ -333,6 +333,10 @@ public final class HttpApiServer {
                 return q.containsKey("restore") ? backupRestore(q) : backupDump();
             case "/api/lock/set":
                 return lockSet(q);
+            case "/api/sysinfo-layout":
+                return sysInfoLayout(q);
+            case "/api/sysinfo-prefs":
+                return sysInfoPrefs(q);
             case "/api/clock-prefs":
                 return clockPrefs(q);
             case "/api/dock-prefs":
@@ -347,6 +351,11 @@ public final class HttpApiServer {
                 return netflixPair(q);
             case "/api/sleep-action":
                 return sleepAction(q);
+            case "/api/sleep-sound":
+                context.getSharedPreferences("sleep_timer", Context.MODE_PRIVATE)
+                        .edit().putBoolean("sleep_sound", on(q, "on")).apply();
+                return new Response(200, "text/plain",
+                        "ok sound=" + (on(q, "on") ? "on" : "off"));
             case "/api/volume-fix":
                 return volumeFix(q);
             case "/api/triggers":
@@ -1059,6 +1068,50 @@ public final class HttpApiServer {
         }
         context.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .edit().putString("netflix_pair", scancode + ":" + keycode).apply();
+        return new Response(200, "text/plain", "ok");
+    }
+
+    /** /api/sysinfo-layout?layout=vertical|horizontal|compact — стиль System Info. */
+    private Response sysInfoLayout(Map<String, String> q) {
+        String layout = q.get("layout");
+        if (layout != null && !layout.isEmpty()) {
+            if (!"vertical".equals(layout) && !"horizontal".equals(layout)
+                    && !"compact".equals(layout)) {
+                return err(400, "bad_layout");
+            }
+            context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                    .edit().putString("sysinfo_layout", layout).apply();
+        }
+        String cur = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getString("sysinfo_layout", "vertical");
+        return new Response(200, "text/plain", cur);
+    }
+
+    /** /api/sysinfo-prefs?format=&bg=&fg=&pos= — формат/цвета/позиция System Info. */
+    private Response sysInfoPrefs(Map<String, String> q) {
+        SharedPreferences p = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        SharedPreferences.Editor ed = p.edit();
+        if (q.containsKey("format")) ed.putString("sysinfo_format", q.get("format"));
+        if (q.containsKey("bg")) {
+            try {
+                ed.putInt("sysinfo_bg", (int) Long.parseLong(q.get("bg"), 16));
+            } catch (NumberFormatException e) {
+                return err(400, "bad_color");
+            }
+        }
+        if (q.containsKey("fg")) {
+            try {
+                ed.putInt("sysinfo_fg", (int) Long.parseLong(q.get("fg"), 16));
+            } catch (NumberFormatException e) {
+                return err(400, "bad_color");
+            }
+        }
+        if (q.containsKey("pos")) {
+            String pos = q.get("pos");
+            if (!pos.matches("(top|bottom)_(start|end)")) return err(400, "bad_pos");
+            ed.putString("sysinfo_pos", pos);
+        }
+        ed.apply();
         return new Response(200, "text/plain", "ok");
     }
 
