@@ -199,6 +199,12 @@ public final class MainActivity extends Activity {
         labelButton.setOnClickListener(v -> editLabelDialog());
         root.addView(labelButton, margin());
 
+        Button iconButton = new Button(this);
+        iconButton.setAllCaps(false);
+        iconButton.setText("Icon у назначения");
+        iconButton.setOnClickListener(v -> editIconDialog());
+        root.addView(iconButton, margin());
+
         ScrollView scroll = new ScrollView(this);
         scroll.addView(root);
         setContentView(scroll);
@@ -236,6 +242,39 @@ public final class MainActivity extends Activity {
                     Mappings.setLabel(this, key, press,
                             input.getText().toString().trim());
                     refresh();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    /** Диалог правки Icon первого назначения (имя PNG из icons/; пусто — убрать). */
+    private void editIconDialog() {
+        int key = KeyCatalog.SOURCE_KEYCODES[keyIndex];
+        Mappings.Press press = kindSel[0] > 0 ? Mappings.Press.CLICK
+                : kindSel[1] > 0 ? Mappings.Press.LONG
+                : kindSel[2] > 0 ? Mappings.Press.DOUBLE
+                : Mappings.Press.CLICK;
+        java.util.List<Mappings.Entry> list = Mappings.entries(this, key, press);
+        if (list.isEmpty()) {
+            android.widget.Toast.makeText(this,
+                    "Сначала назначьте действие на кнопку",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String slot = list.get(0).spec;
+        final android.widget.EditText input = new android.widget.EditText(this);
+        input.setSingleLine(true);
+        input.setHint("имя файла PNG из icons/");
+        String cur = ActionIcons.nameOf(this, slot);
+        input.setText(cur == null ? "" : cur);
+        input.setSelection(input.getText().length());
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Icon: " + keyLabel(key))
+                .setView(input)
+                .setPositiveButton("OK", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    if (name.isEmpty()) ActionIcons.clear(this, slot);
+                    else ActionIcons.set(this, slot, name);
                 })
                 .setNegativeButton("Отмена", null)
                 .show();

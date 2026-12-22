@@ -85,6 +85,11 @@ final class ActionIcons {
         return true;
     }
 
+    /** Имя файла слота (null — нет). */
+    static String nameOf(Context c, String slot) {
+        return prefs(c).getString(slot, null);
+    }
+
     /** Убрать назначение слота. */
     static void clear(Context c, String slot) {
         prefs(c).edit().remove(slot).apply();

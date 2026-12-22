@@ -106,6 +106,7 @@ public final class RemapService extends AccessibilityService {
         Log.d("tvQaGPL", "connected");
         startGeteventIfNeeded();
         seedForeground();
+        handler.post(sleepCountdownTick);
         Triggers.rescheduleAll(this);
         // HTTP API поднимаем, если пользователь включал его кнопкой.
         if (getSharedPreferences("settings", MODE_PRIVATE).getBoolean("http_enabled", false)) {
@@ -992,6 +993,54 @@ public final class RemapService extends AccessibilityService {
         return s != null && s.nightView != null;
     }
 
+        /** Countdown-оверлей сон-таймера: «Сон через M:SS» (пока таймер активен). */
+    private TextView sleepCountdownView;
+    private int sleepCountdownShift;
+    private final Runnable sleepCountdownTick = new Runnable() {
+        @Override
+        public void run() {
+            long at = SleepTimer.fireAt(RemapService.this);
+            boolean active = at > System.currentTimeMillis();
+            WindowManager wm = getSystemService(WindowManager.class);
+            if (active && sleepCountdownView == null) {
+                TextView tv = new TextView(RemapService.this);
+                tv.setTextSize(18);
+                tv.setTextColor(0xFFFFD27F);
+                tv.setBackgroundColor(0x99000000);
+                int p = dp(8);
+                tv.setPadding(p, p, p, p);
+                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                                | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                                | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                        PixelFormat.TRANSLUCENT);
+                lp.gravity = Gravity.BOTTOM | Gravity.END;
+                sleepCountdownShift++;
+                lp.y = dp(10) + dp(sleepCountdownShift % 5); // бёрнин: сдвиг старта
+                try {
+                    wm.addView(tv, lp);
+                    sleepCountdownView = tv;
+                } catch (Exception ignored) {
+                }
+            } else if (!active && sleepCountdownView != null) {
+                try {
+                    wm.removeView(sleepCountdownView);
+                } catch (Exception ignored) {
+                }
+                sleepCountdownView = null;
+            }
+            if (sleepCountdownView != null) {
+                long left = Math.max(0, at - System.currentTimeMillis()) / 1000;
+                sleepCountdownView.setText("Сон через " + (left / 60) + ":"
+                        + String.format("%02d", left % 60));
+            }
+            handler.postDelayed(this, 1000);
+        }
+    };
+
     private LinearLayout sysInfoView;
     private TextView sysInfoText;
     private int sysInfoTickCount;
@@ -1328,6 +1377,11 @@ public final class RemapService extends AccessibilityService {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.BOTTOM;
+        int openShift = getSharedPreferences("settings", MODE_PRIVATE)
+                .getInt("overlay_open_count", 0);
+        getSharedPreferences("settings", MODE_PRIVATE).edit()
+                .putInt("overlay_open_count", openShift + 1).apply();
+        lp.x = dp(openShift % 5 - 2);
         getSystemService(WindowManager.class).addView(root, lp);
         dockView = root;
         applyDockFocus();
@@ -1396,9 +1450,13 @@ public final class RemapService extends AccessibilityService {
         if (dockButtons.isEmpty()) return;
         int target = dockFocus + delta;
         if (target < 0 || target >= dockButtons.size()) return;
-        // Swap в UI
+        // Swap в UI + intents + ris (синхронно)
         Button moved = dockButtons.remove(dockFocus);
         dockButtons.add(target, moved);
+        Intent movedLi = dockIntents.remove(dockFocus);
+        dockIntents.add(target, movedLi);
+        android.content.pm.ResolveInfo movedRi = dockRis.remove(dockFocus);
+        dockRis.add(target, movedRi);
         dockFocus = target;
         // Перестроить root
         if (dockView != null) {
@@ -1413,14 +1471,11 @@ public final class RemapService extends AccessibilityService {
             }
             applyDockFocus();
         }
-        // Сохранить порядок в dock_order pref
+        // Сохранить порядок в dock_order pref (пакеты из dockRis)
         StringBuilder order = new StringBuilder();
-        for (Intent li : dockIntents) {
-            String pkg = li.getPackage();
-            if (pkg != null && !pkg.isEmpty()) {
-                if (order.length() > 0) order.append(',');
-                order.append(pkg);
-            }
+        for (android.content.pm.ResolveInfo r : dockRis) {
+            if (order.length() > 0) order.append(',');
+            order.append(r.activityInfo.packageName);
         }
         getSharedPreferences("settings", MODE_PRIVATE)
                 .edit().putString("dock_order", order.toString()).apply();
@@ -1622,6 +1677,9 @@ public final class RemapService extends AccessibilityService {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.CENTER;
+        int menuShift = getSharedPreferences("settings", MODE_PRIVATE)
+                .getInt("overlay_open_count", 0);
+        lp.y = dp(menuShift % 5 - 2);
         wm.addView(root, lp);
         menuView = root;
         applyMenuFocus();
@@ -2270,6 +2328,9 @@ public final class RemapService extends AccessibilityService {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT);
         lp.gravity = Gravity.CENTER;
+        int panelShift = getSharedPreferences("settings", MODE_PRIVATE)
+                .getInt("overlay_open_count", 0);
+        lp.y = dp(panelShift % 5 - 2);
         wm.addView(root, lp);
         panelView = root;
         applyPanelFocus();
