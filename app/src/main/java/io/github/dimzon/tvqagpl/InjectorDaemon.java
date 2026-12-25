@@ -77,11 +77,12 @@ public final class InjectorDaemon {
         int button = Integer.parseInt(p[6]);
         int source = Integer.parseInt(p[7]);
         long now = android.os.SystemClock.uptimeMillis();
+        boolean mouse = source == 8194;
+        int buttonBits = button == 1 ? MotionEvent.BUTTON_PRIMARY : 0;
         MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[1];
         MotionEvent.PointerProperties pp = new MotionEvent.PointerProperties();
         pp.id = 0;
-        pp.toolType = source == 8194 ? MotionEvent.TOOL_TYPE_MOUSE
-                : MotionEvent.TOOL_TYPE_FINGER;
+        pp.toolType = mouse ? MotionEvent.TOOL_TYPE_MOUSE : MotionEvent.TOOL_TYPE_FINGER;
         props[0] = pp;
         MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[1];
         MotionEvent.PointerCoords pc = new MotionEvent.PointerCoords();
@@ -92,11 +93,75 @@ public final class InjectorDaemon {
             pc.setAxisValue(MotionEvent.AXIS_HSCROLL, ax);
         }
         coords[0] = pc;
-        int buttons = button == 1 ? MotionEvent.BUTTON_PRIMARY : 0;
-        MotionEvent ev = MotionEvent.obtain(now, now, action, 1, props, coords,
-                0, 0, 1f, 1f, buttons, 0, source, 0);
-        inject(ev);
+        // Эталон tvQA 3.10 (проверено на .24): mouse press = DOWN + BUTTON_PRESS
+        // с общим downTime; release = BUTTON_RELEASE + UP. Без предшествующего
+        // DOWN InputDispatcher отклоняет ACTION_BUTTON_PRESS.
+        if (mouse && (action == 0 || action == 1)) {
+            boolean press = action == 0;
+            int state = press ? buttonBits : 0;
+            if (press) {
+                injectSync(obtain(now, now, MotionEvent.ACTION_DOWN,
+                        props, coords, state, source));
+            }
+            MotionEvent btn = obtain(now, now, press ? MotionEvent.ACTION_BUTTON_PRESS
+                    : MotionEvent.ACTION_BUTTON_RELEASE, props, coords, state, source);
+            setActionButton(btn, (buttonBits == 0 ? 1 : buttonBits) << 8);
+            injectSync(btn);
+            btn.recycle();
+            if (!press) {
+                injectSync(obtain(now, now, MotionEvent.ACTION_UP,
+                        props, coords, 0, source));
+            }
+            return;
+        }
+        int evAction = action;
+        int buttonState = 0;
+        if (mouse && (action == 11 || action == 12)) {
+            boolean press = action == 11;
+            evAction = press ? MotionEvent.ACTION_BUTTON_PRESS
+                    : MotionEvent.ACTION_BUTTON_RELEASE;
+            buttonState = press ? buttonBits : 0;
+        }
+        MotionEvent ev = obtain(now, now, evAction, props, coords, buttonState, source);
+        if (mouse && (evAction == 11 || evAction == 12)) {
+            setActionButton(ev, (buttonBits == 0 ? 1 : buttonBits) << 8);
+        }
+        // SYNC-инжект (mode=1) возвращает результат доставки InputDispatcher
+        // (ASYNC mode=0 просто ставит в очередь и всегда true).
+        boolean ok = injectSync(ev);
+        System.out.println("RESULT " + ok + " action=" + ev.getAction()
+                + " btn=" + ev.getActionButton() + " state=" + ev.getButtonState());
+        System.out.flush();
         ev.recycle();
+    }
+
+    private static MotionEvent obtain(long down, long event, int action,
+            MotionEvent.PointerProperties[] props, MotionEvent.PointerCoords[] coords,
+            int buttonState, int source) {
+        return MotionEvent.obtain(down, event, action, 1, props, coords,
+                0, buttonState, 1f, 1f, 0, 0, source, 0);
+    }
+
+    /** Android 9: actionButton выставляется через скрытый nativeSetActionButton. */
+    private static void setActionButton(MotionEvent ev, int flags) {
+        try {
+            java.lang.reflect.Method m = MotionEvent.class
+                    .getDeclaredMethod("nativeSetActionButton", long.class, int.class);
+            m.setAccessible(true);
+            java.lang.reflect.Field f = MotionEvent.class.getDeclaredField("mNativePtr");
+            f.setAccessible(true);
+            m.invoke(null, f.getLong(ev), flags);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean injectSync(MotionEvent ev) throws Exception {
+        Object im = Class.forName("android.hardware.input.InputManager")
+                .getMethod("getInstance").invoke(null);
+        Object result = Class.forName("android.hardware.input.InputManager")
+                .getMethod("injectInputEvent", android.view.InputEvent.class, int.class)
+                .invoke(im, ev, 1); // 1 = INJECT_INPUT_EVENT_MODE_WAIT_FOR_RESULT
+        return Boolean.TRUE.equals(result);
     }
 
     private static void handle(String[] p) throws Exception {
