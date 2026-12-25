@@ -76,7 +76,7 @@ public final class InjectorDaemon {
         float ay = Float.parseFloat(p[5]);
         int button = Integer.parseInt(p[6]);
         int source = Integer.parseInt(p[7]);
-        long now = System.currentTimeMillis();
+        long now = android.os.SystemClock.uptimeMillis();
         MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[1];
         MotionEvent.PointerProperties pp = new MotionEvent.PointerProperties();
         pp.id = 0;
@@ -107,7 +107,7 @@ public final class InjectorDaemon {
                 float dy = Float.parseFloat(p[2]);
                 float x = Float.parseFloat(p[3]);
                 float y = Float.parseFloat(p[4]);
-                long now = System.currentTimeMillis();
+                long now = android.os.SystemClock.uptimeMillis();
                 MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[1];
                 MotionEvent.PointerProperties pp = new MotionEvent.PointerProperties();
                 pp.id = 0;
@@ -130,7 +130,7 @@ public final class InjectorDaemon {
             case "HOVER": {
                 float x = Float.parseFloat(p[1]);
                 float y = Float.parseFloat(p[2]);
-                long now = System.currentTimeMillis();
+                long now = android.os.SystemClock.uptimeMillis();
                 MotionEvent ev = MotionEvent.obtain(now, now,
                         MotionEvent.ACTION_HOVER_MOVE, x, y, 0);
                 ev.setSource(InputDevice.SOURCE_MOUSE);
@@ -144,7 +144,7 @@ public final class InjectorDaemon {
                 float ay = Float.parseFloat(p[2]);
                 float rx = p.length > 3 ? Float.parseFloat(p[3]) : 0f;
                 float rz = p.length > 4 ? Float.parseFloat(p[4]) : 0f;
-                long now = System.currentTimeMillis();
+                long now = android.os.SystemClock.uptimeMillis();
                 MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[1];
                 MotionEvent.PointerProperties pp = new MotionEvent.PointerProperties();
                 pp.id = 0;
