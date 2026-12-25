@@ -454,7 +454,7 @@ public final class HttpApiServer {
             case "/keyevent":
                 return keyevent(q);
             case "/swipe":
-                return shellInject(swipeCommand(q), "swipe");
+                return tvqaSwipe(q);
             case "/task":
                 return task(q);
             case "/text":
@@ -1649,15 +1649,79 @@ public final class HttpApiServer {
             return new Response(400, "application/json", "{\"error\":\"bad_screenState\"}");
         }
         String key;
-        if (screenState == 0 || screenState == 2) key = String.valueOf(KeyEvent.KEYCODE_SLEEP);
-        else if (screenState == 1) key = String.valueOf(KeyEvent.KEYCODE_WAKEUP);
-        else return new Response(400, "application/json", "{\"error\":\"bad_screenState\"}");
+        if (screenState == 0) {
+            key = String.valueOf(KeyEvent.KEYCODE_SLEEP);
+        } else if (screenState == 1) {
+            key = String.valueOf(KeyEvent.KEYCODE_WAKEUP);
+        } else if (screenState == 2) {
+            // tvQA: 2 = toggle (в 3.7 a1(), в 3.10 toggle, см. issue #2).
+            android.os.PowerManager pm = (android.os.PowerManager)
+                    context.getSystemService(Context.POWER_SERVICE);
+            boolean awake = pm != null && pm.isInteractive();
+            key = String.valueOf(awake ? KeyEvent.KEYCODE_SLEEP
+                    : KeyEvent.KEYCODE_WAKEUP);
+        } else {
+            return new Response(400, "application/json", "{\"error\":\"bad_screenState\"}");
+        }
         return shellInject("input keyevent " + key, "task");
     }
 
     private String swipeCommand(Map<String, String> q) {
         return "input swipe " + num(q, "x") + " " + num(q, "y") + " " + num(q, "x2")
                 + " " + num(q, "y2") + " " + num(q, "dur");
+    }
+
+    /**
+     * /swipe — совместимость с инжектором tvQA (issue #1).
+     * Если задан source=8194 (SOURCE_MOUSE) или action ∈ {7,8,11,12} —
+     * инжектим MotionEvent через InjectorDaemon (HOVER_MOVE, BUTTON_PRESS/
+     * RELEASE, ACTION_SCROLL), а не «input swipe x y 0 0 0».
+     * Иначе — классический тач/swipe: требуем x2/y2/dur, при их отсутствии
+     * возвращаем 400, чтобы чужие параметры не вызывали свайп в угол.
+     */
+    private Response tvqaSwipe(Map<String, String> q) {
+        int source = parseIntOr(q.get("source"), 0);
+        int action = parseIntOr(q.get("action"), -1);
+        boolean mouse = source == 8194 || action == 7 || action == 8
+                || action == 11 || action == 12;
+        if (mouse) {
+            float x = parseFloatOr(q.get("x"), 0f);
+            float y = parseFloatOr(q.get("y"), 0f);
+            float ax = parseFloatOr(q.get("ax"), 0f);
+            float ay = parseFloatOr(q.get("ay"), 0f);
+            int button = parseIntOr(q.get("button"), 0);
+            String cmd = "TVQA " + action + " " + x + " " + y + " "
+                    + ax + " " + ay + " " + button + " " + source;
+            final String c = cmd;
+            MouseInjector.start(context);
+            if (!MouseInjector.alive()) {
+                return new Response(503, "text/plain", "injector_down");
+            }
+            boolean sent = MouseInjector.send(c);
+            return new Response(sent ? 200 : 503, "text/plain",
+                    sent ? "ok" : "injector_down");
+        }
+        // Тач-режим: без x2/y2/dur не инжектим (иначе свайп в (0,0) + клик).
+        if (q.get("x2") == null || q.get("y2") == null || q.get("dur") == null) {
+            return err(400, "missing_x2_y2_dur");
+        }
+        return shellInject(swipeCommand(q), "swipe");
+    }
+
+    private static int parseIntOr(String s, int def) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (Exception e) {
+            return def;
+        }
+    }
+
+    private static float parseFloatOr(String s, float def) {
+        try {
+            return Float.parseFloat(s.trim());
+        } catch (Exception e) {
+            return def;
+        }
     }
 
     /**

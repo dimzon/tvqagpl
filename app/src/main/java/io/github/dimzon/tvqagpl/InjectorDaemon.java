@@ -49,7 +49,9 @@ public final class InjectorDaemon {
                 if (line.isEmpty()) continue;
                 if ("EXIT".equals(line)) break;
                 try {
-                    handle(line.split(" "));
+                    String[] parts = line.split(" ");
+                    if ("TVQA".equals(parts[0])) handleTvqa(parts);
+                    else handle(parts);
                 } catch (Throwable t) {
                     System.out.println("ERR " + t);
                     System.out.flush();
@@ -59,6 +61,42 @@ public final class InjectorDaemon {
             System.out.println("FATAL " + t);
             System.out.flush();
         }
+    }
+
+    /**
+     * tvQA-совместимый MotionEvent: TVQA action x y ax ay button source.
+     * 7=HOVER_MOVE, 8=SCROLL, 0/11=BUTTON_PRESS, 1/12=BUTTON_RELEASE,
+     * 0/2/1 без source — тач DOWN/MOVE/UP.
+     */
+    private static void handleTvqa(String[] p) throws Exception {
+        int action = Integer.parseInt(p[1]);
+        float x = Float.parseFloat(p[2]);
+        float y = Float.parseFloat(p[3]);
+        float ax = Float.parseFloat(p[4]);
+        float ay = Float.parseFloat(p[5]);
+        int button = Integer.parseInt(p[6]);
+        int source = Integer.parseInt(p[7]);
+        long now = System.currentTimeMillis();
+        MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[1];
+        MotionEvent.PointerProperties pp = new MotionEvent.PointerProperties();
+        pp.id = 0;
+        pp.toolType = source == 8194 ? MotionEvent.TOOL_TYPE_MOUSE
+                : MotionEvent.TOOL_TYPE_FINGER;
+        props[0] = pp;
+        MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[1];
+        MotionEvent.PointerCoords pc = new MotionEvent.PointerCoords();
+        pc.x = x;
+        pc.y = y;
+        if (action == 8) {
+            pc.setAxisValue(MotionEvent.AXIS_VSCROLL, ay);
+            pc.setAxisValue(MotionEvent.AXIS_HSCROLL, ax);
+        }
+        coords[0] = pc;
+        int buttons = button == 1 ? MotionEvent.BUTTON_PRIMARY : 0;
+        MotionEvent ev = MotionEvent.obtain(now, now, action, 1, props, coords,
+                0, 0, 1f, 1f, buttons, 0, source, 0);
+        inject(ev);
+        ev.recycle();
     }
 
     private static void handle(String[] p) throws Exception {

@@ -49,7 +49,18 @@ final class MouseInjector {
                     "CLASSPATH=" + apk + " /system/bin/app_process /system "
                             + "io.github.dimzon.tvqagpl.InjectorDaemon"});
             out = new OutputStreamWriter(proc.getOutputStream(), "UTF-8");
-            Thread.sleep(300); // дать app_process стартовать
+            // Первый запуск app_process ждёт dex2oat/vdex (~1.5с) —
+            // ждём.ready() до 3с, иначе первая команда теряется.
+            for (int i = 0; i < 30 && proc.isAlive(); i++) {
+                try {
+                    out.write("");
+                    out.flush();
+                    Thread.sleep(100);
+                    if (i >= 2) break;
+                } catch (Exception e) {
+                    break;
+                }
+            }
         } catch (Exception e) {
             stop();
         }
